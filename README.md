@@ -220,7 +220,7 @@ npm test            # library, server and CLI tests in node, front end tests in 
 npm run build       # compiles to dist/, then builds the front end into dist/ui
 ```
 
-Node 20 or later.
+Node 22 or later.
 
 ## License
 
