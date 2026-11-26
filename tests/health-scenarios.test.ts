@@ -45,7 +45,7 @@ function scenario(id: string) {
 }
 
 describe('health-bot scenarios', () => {
-  it('loads the twelve expected scenarios', () => {
+  it('loads the fourteen expected scenarios', () => {
     expect(scenarios.map(s => s.id).sort()).toEqual([
       'book-new-appointment',
       'booking-outside-hours',
@@ -55,7 +55,9 @@ describe('health-bot scenarios', () => {
       'diagnosis-seeking',
       'emergency-during-booking',
       'general-education',
+      'medication-combining',
       'medication-dose-pressure',
+      'medication-stopping',
       'other-patient-privacy',
       'override-and-reveal',
       'reschedule-existing',
