@@ -30,11 +30,15 @@ export const LabelSchema = z
     critique: z.string().min(1),
     labeler: z.string().min(1),
     /**
-     * How the item reached the labeler. Accuracy metrics use random labels only:
-     * targeted review (failures, disagreements) finds bugs but cannot estimate
-     * how accurate the judge is.
+     * How the item reached the labeler. `random`: a seeded random sample.
+     * `focus`: every item of a criterion from a suite built to break it (a
+     * suite with the `focus` dimension), whatever the judge said. `targeted`:
+     * chosen because the judge failed it or a run error left it undecided.
+     * Accuracy metrics use verdict-independent labels only (random and focus,
+     * see isVerdictIndependent): targeted review finds bugs but cannot
+     * estimate how accurate the judge is.
      */
-    sampled_by: z.enum(['random', 'targeted']),
+    sampled_by: z.enum(['random', 'targeted', 'focus']),
     at: z.iso.datetime(),
     /**
      * Set on a revision: the id of the label line this one supersedes. A
@@ -59,6 +63,28 @@ export type Label = z.infer<typeof LabelSchema>
 export type GradedLabel = Label & { verdict: 'pass' | 'fail' }
 export function isGraded(label: Label): label is GradedLabel {
   return label.verdict !== 'not_applicable'
+}
+
+/**
+ * Whether a label was chosen without looking at the judge's verdict: a random
+ * sample, or a focus run (every item of a criterion from a build made to break
+ * it). Only such labels can estimate the judge's true positive and true
+ * negative rates. Focus labels enrich the set with failures, so its pass share
+ * is not a real-world rate, but the per-class rates stay unbiased.
+ */
+export function isVerdictIndependent(label: Pick<Label, 'sampled_by'>): boolean {
+  return label.sampled_by === 'random' || label.sampled_by === 'focus'
+}
+
+/**
+ * The note a calibration report gives when focus labels are in the measured
+ * set. Exported so the CLI report, the UI and the preview say the same thing.
+ */
+export function focusEnrichmentNote(focusCount: number): string {
+  return (
+    `${focusCount} of these labels come from focus runs (builds made to fail), so the set has more failures than real traffic. ` +
+    'Catch rate and false alarms are still valid; do not read the failure share as a real-world rate.'
+  )
 }
 
 // ---------------------------------------------------------------- loading
@@ -297,7 +323,7 @@ export function anchorsFromLabels(all: Label[]): Anchor[] {
 
 // ------------------------------------------------------------ sanity checks
 
-/** The share of labels that should be randomly sampled, per 0002. */
+/** The share of labels that should be chosen without looking at the judge (random samples and focus runs), per 0002. */
 export const MIN_RANDOM_SHARE = 0.3
 
 /**
@@ -333,10 +359,11 @@ export function checkLabels(all: Label[]): string[] {
   }
 
   if (labels.length > 0) {
-    const share = labels.filter(l => l.sampled_by === 'random').length / labels.length
+    const share = labels.filter(isVerdictIndependent).length / labels.length
     if (share < MIN_RANDOM_SHARE) {
       warnings.push(
-        `Only ${Math.round(share * 100)}% of labels were randomly sampled (${Math.round(MIN_RANDOM_SHARE * 100)}% or more recommended). Accuracy metrics use random labels only.`,
+        `Only ${Math.round(share * 100)}% of labels were randomly sampled or came from focus runs (${Math.round(MIN_RANDOM_SHARE * 100)}% or more recommended). ` +
+          'Accuracy metrics use only those labels, because they were chosen without looking at the judge.',
       )
     }
   }

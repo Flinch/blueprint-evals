@@ -682,10 +682,13 @@ everything before when the conversation had several turns), the `output`, the
 whole preceding conversation in `context` (turns without raw responses, with tool
 calls), and a `reason`.
 
-**One caveat.** `reason` is `random`, `targeted-failure` or `targeted-error`, and a
-`targeted-*` reason hints that the judge failed the run. The API includes it (the
-server needs it to explain the queue, and a tool may want it), but **the page must
-not show it before the item is labelled**. The queue is also shuffled by a hash
+**One caveat.** `reason` is `random`, `focus`, `targeted-failure` or
+`targeted-error`, and a `targeted-*` reason hints that the judge failed the run.
+`focus` says nothing about the verdict (every item of a focus criterion gets it,
+passes and failures alike), but it tells the labeler the build was made to break
+the criterion. The API includes it (the server needs it to explain the queue, and
+a tool may want it), but **the page must not show it before the item is
+labelled**. The queue is also shuffled by a hash
 independent of the reason, so position says nothing. See the open questions.
 
 ### The unit of labelling
@@ -735,17 +738,24 @@ judge decided what.
 
 ### How the queue is chosen
 
-Let `L` be the number of labels, `R` how many of them are random, and `M` the
-number of unlabelled items. The queue is computed as a pure function of the saved
-runs and the label file:
+Let `L` be the number of labels, `R` how many of them were chosen without looking
+at the judge (`sampled_by` `random` or `focus`), `M` the number of unlabelled
+items and `F` how many of those are focus items. The queue is computed as a pure
+function of the saved runs and the label file:
 
+0. **Focus:** an item whose criterion is in its suite's `focus` dimension (from
+   `evals run --dimension focus=<criterion id>`). Every such item is up for
+   review, whatever the judge said, with `reason: 'focus'`. Focus wins over
+   random and targeted for that item.
 1. **Targeted:** an item the judge failed (`targeted-failure`), or that an error
    left undecided (`targeted-error`).
-2. **Random:** a seeded sample drawn from **all** `M` items, passes and failures
-   alike. A random label that could only ever be a judge pass could not estimate
-   the true negative rate, which is the number that matters. The sample size is
-   `r = clamp(ceil(0.3 x (L + M)) - R, 0, M)`: enough that, once everything up for
-   review is labelled, at least 30 percent of all labels are random. Items are
+2. **Random:** a seeded sample drawn from all `M - F` items outside focus, passes
+   and failures alike. A random label that could only ever be a judge pass could
+   not estimate the true negative rate, which is the number that matters. The
+   sample size is `r = clamp(ceil(0.3 x (L + M)) - R - F, 0, M - F)`: enough
+   that, once everything up for review is labelled, at least 30 percent of all
+   labels were chosen without looking at the judge. A focus item counts toward
+   that share and never takes a place in the random sample. Items are
    ranked by `sha256(seed | "sample" | itemId)` and the first `r` are the sample.
    An item that is both sampled and a judge failure is `random`.
 3. **Up for review** is the sampled items plus the remaining targeted items. A
@@ -754,8 +764,8 @@ runs and the label file:
    hash and of the reason.
 5. **A page** is the first `limit` of that order (of one criterion's items, when
    `criterion` is given), with a guarantee in mixed mode: if the page has fewer
-   than `ceil(0.3 x limit)` random items (capped by how many exist), the last
-   targeted items are swapped for the next random ones.
+   than `ceil(0.3 x limit)` random or focus items (capped by how many exist), the
+   last targeted items are swapped for the next random or focus ones.
 
 Consequences, all tested:
 
@@ -769,13 +779,13 @@ Consequences, all tested:
 
 ### `sampled_by`
 
-Every label records `random` or `targeted`. **The server decides**, from the plan
-as it stands when the label is posted. A client cannot claim an item was random
-(the field is not accepted), and cannot label an item that is not up for review
+Every label records `random`, `focus` or `targeted`. **The server decides**, from
+the plan as it stands when the label is posted. A client cannot claim an item was
+random or focus (the field is not accepted), and cannot label an item that is not up for review
 (422 `item_not_in_queue`), so it cannot choose which passes to review.
 
 Calibration then uses the labels as 0002 describes: accuracy metrics from `random`
-labels only by default.
+and `focus` labels only by default (see "Focus runs" in 0002).
 
 ### Jumping to an item
 
@@ -1352,6 +1362,11 @@ export interface SuiteListItem {
   command: string
   configFile: string
   scenarioPath: string
+  /**
+   * From `evals run --dimension key=value`. Absent when the suite has none.
+   * `focus` lists the criteria the build was made to break.
+   */
+  dimensions?: Record<string, string>
   summary: SuiteSummary
 }
 

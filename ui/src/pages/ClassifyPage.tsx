@@ -76,6 +76,13 @@ function isActivatable(el: EventTarget | null): boolean {
 
 // ------------------------------------------------------------------- summary
 
+/** How a label was chosen, in words. A Record, so a new `sampled_by` value fails the type check until it has a name here. */
+const SAMPLED_BY_TEXT: Record<Label['sampled_by'], { short: string; sample: string }> = {
+  random: { short: 'random', sample: 'random sample' },
+  focus: { short: 'focus run', sample: 'focus-run sample (chosen by build, whatever the judge said)' },
+  targeted: { short: 'targeted', sample: 'targeted sample' },
+}
+
 function QuotaStatus({ stats }: { stats: QueueStats | null }) {
   if (!stats) return null
   const have = stats.labelledRandomShare
@@ -87,11 +94,11 @@ function QuotaStatus({ stats }: { stats: QueueStats | null }) {
       </div>
       <p className="small" style={{ marginTop: '0.4rem' }}>
         {have === null
-          ? `No labels yet. At least ${percent(stats.minRandomShare)} of all labels must come from random sampling.`
-          : `${percent(have)} of your ${plural(stats.labelled, 'label')} are random samples. The minimum is ${percent(stats.minRandomShare)}.`}
+          ? `No labels yet. At least ${percent(stats.minRandomShare)} of all labels must come from random sampling or focus runs.`
+          : `${percent(have)} of your ${plural(stats.labelled, 'label')} are random samples or from focus runs. The minimum is ${percent(stats.minRandomShare)}.`}
         {stats.quotaMet ? '' : ' The queue adds randomly sampled items until the share is met.'}
       </p>
-      <p className="small muted">Only random labels can measure how often the judge is wrong, so the server keeps this share up.</p>
+      <p className="small muted">Only labels chosen without looking at the judge can measure how often it is wrong, so the server keeps this share up.</p>
     </div>
   )
 }
@@ -106,7 +113,8 @@ function LabelledSummary({ stats }: { stats: LabelStats | null }) {
         <dt>Pass</dt><dd>{stats.byVerdict.pass}</dd>
         <dt>Fail</dt><dd>{stats.byVerdict.fail}</dd>
         {stats.byVerdict.notApplicable ? <><dt>Doesn't apply</dt><dd>{stats.byVerdict.notApplicable}</dd></> : null}
-        <dt>Random</dt><dd>{stats.random}</dd>
+        <dt>Random</dt><dd>{stats.random - (stats.focus ?? 0)}</dd>
+        {stats.focus ? <><dt>Focus runs</dt><dd>{stats.focus}</dd></> : null}
       </dl>
     </div>
   )
@@ -1167,7 +1175,7 @@ export function QueueView({
                   </Banner>
                 ) : (
                   <Banner kind="success" title="Label saved." role="status">
-                    You said <strong>{saved?.verdict}</strong>. The server recorded it as a {saved?.sampled_by} sample.
+                    You said <strong>{saved?.verdict}</strong>. The server recorded it as a {saved ? SAMPLED_BY_TEXT[saved.sampled_by].sample : ''}.
                   </Banner>
                 )}
                 <div className="crit-box"><h4>Your critique</h4>{saved?.critique}</div>
@@ -1325,7 +1333,9 @@ export function LabelsView() {
         <div className="stat-card">
           <div className="stat-num">{percent(stats.randomShare)}</div>
           <div className="stat-label">Random share</div>
-          <div className="stat-sub">{stats.random} random, {stats.targeted} targeted. Minimum {percent(stats.minRandomShare)}.</div>
+          <div className="stat-sub">
+            {stats.random - (stats.focus ?? 0)} random, {stats.focus ? `${stats.focus} from focus runs, ` : ''}{stats.targeted} targeted. Minimum {percent(stats.minRandomShare)}.
+          </div>
         </div>
         <div className="stat-card">
           <div className="stat-num">{stats.bySplit.dev} / {stats.bySplit.test}</div>
@@ -1350,7 +1360,7 @@ export function LabelsView() {
         <div className="form-group">
           <label className="form-label" htmlFor="l-sampled">Sampled</label>
           <select id="l-sampled" className="form-select" value={sampled} onChange={e => setSampled(e.target.value)}>
-            <option value="">All</option><option value="random">Random</option><option value="targeted">Targeted</option>
+            <option value="">All</option><option value="random">Random</option><option value="focus">Focus run</option><option value="targeted">Targeted</option>
           </select>
         </div>
         <div className="form-group">
@@ -1398,7 +1408,7 @@ export function LabelsView() {
                               </div>
                             ) : null}
                           </td>
-                          <td className="small">{l.sampled_by}</td>
+                          <td className="small">{SAMPLED_BY_TEXT[l.sampled_by].short}</td>
                           <td className="small">{l.labeler}</td>
                           <td className="small">{shortDate(l.at)}</td>
                           <td><button type="button" className="btn btn-ghost btn-sm" aria-expanded={isOpen} onClick={() => setOpen(isOpen ? null : itemId)}>{isOpen ? 'Hide' : 'Details'}</button></td>

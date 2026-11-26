@@ -59,12 +59,13 @@ export function runResult(spec: RunSpec): RunResult {
 }
 
 /** Writes a finished suite record straight into <workdir>/.evals/runs, the way the CLI would have. */
-export function saveSuite(workdir: string, runs: RunSpec[], opts: { startedAt?: string; suiteId?: string } = {}): SuiteRecord {
+export function saveSuite(workdir: string, runs: RunSpec[], opts: { startedAt?: string; suiteId?: string; dimensions?: Record<string, string> } = {}): SuiteRecord {
   const writer = createSuiteWriter({
     dir: storePaths(workdir).runs,
     command: 'test',
     configFile: join(workdir, 'evals.config.yaml'),
     scenarioPath: join(workdir, 'scenarios'),
+    ...(opts.dimensions ? { dimensions: opts.dimensions } : {}),
     startedAt: new Date(opts.startedAt ?? '2026-11-12T10:00:00.000Z'),
     suiteId: opts.suiteId,
   })

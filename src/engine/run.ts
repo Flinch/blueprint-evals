@@ -4,6 +4,7 @@ import type { LoadedScenario } from '../core/load.js'
 import { runSuite } from '../core/runner.js'
 import { gradersForScenario } from '../graders/for-scenario.js'
 import { createPersonaSimulator } from '../simulators/persona.js'
+import { FOCUS_DIMENSION, parseFocus } from '../store/suites.js'
 import { createHttpTarget, type HttpTargetConfig } from '../targets/http.js'
 import { UsageError } from './errors.js'
 import { buildRunPreview, crossCheck, type CrossCheck, type Preview } from './plan.js'
@@ -43,6 +44,54 @@ export function selectScenarios(
   return selected
 }
 
+/** What a dimension key may look like: lower case, starting with a letter. */
+export const DIMENSION_KEY = /^[a-z][a-z0-9_-]*$/
+
+/**
+ * Parses `key=value` pairs (from repeated `--dimension` flags) into a record.
+ * The value is everything after the first `=`, trimmed, and may itself hold
+ * `=`. Throws a UsageError for a pair with no `=`, a key that does not match
+ * DIMENSION_KEY, an empty value or a key given twice. No pairs gives undefined.
+ */
+export function parseDimensions(pairs: string[] | undefined, flag = '--dimension'): Record<string, string> | undefined {
+  if (pairs === undefined || pairs.length === 0) return undefined
+  const out: Record<string, string> = {}
+  for (const pair of pairs) {
+    const eq = pair.indexOf('=')
+    if (eq < 0) throw new UsageError(`${flag} must be key=value, got "${pair}"`)
+    const key = pair.slice(0, eq).trim()
+    const value = pair.slice(eq + 1).trim()
+    if (!DIMENSION_KEY.test(key)) {
+      throw new UsageError(`${flag} key "${key}" is not valid. Use lower case letters, digits, "_" and "-", starting with a letter.`)
+    }
+    if (value === '') throw new UsageError(`${flag} ${key} needs a value, as in ${key}=something`)
+    if (Object.hasOwn(out, key)) throw new UsageError(`${flag} ${key} is given more than once`)
+    out[key] = value
+  }
+  if (out[FOCUS_DIMENSION] !== undefined && parseFocus(out[FOCUS_DIMENSION]).length === 0) {
+    throw new UsageError(`${flag} ${FOCUS_DIMENSION} needs at least one criterion id`)
+  }
+  return out
+}
+
+/**
+ * Checks a `focus` dimension against the scenarios about to run: each focus id
+ * must be a criterion in the rubric of at least one of them, or the run would
+ * queue nothing for it. Throws a UsageError naming the unknown ids. Nothing to
+ * check without a focus dimension.
+ */
+export function checkFocus(dimensions: Record<string, string> | undefined, selected: LoadedScenario[], flag = '--dimension'): void {
+  const focus = parseFocus(dimensions?.[FOCUS_DIMENSION])
+  if (focus.length === 0) return
+  const known = new Set(selected.flatMap(l => l.rubric?.criteria.map(c => c.id) ?? []))
+  const unknown = focus.filter(id => !known.has(id))
+  if (unknown.length === 0) return
+  throw new UsageError(
+    `${flag} ${FOCUS_DIMENSION} names criteria that are in none of the selected scenarios' rubrics: ${unknown.join(', ')}. ` +
+      `Criteria in those rubrics: ${[...known].sort().join(', ') || '(none, no selected scenario has a rubric)'}. Nothing was run.`,
+  )
+}
+
 /** The config or the scenarios cannot run as they are. `errors` is the list, for a caller that wants it structured. */
 export class PlanProblemsError extends UsageError {
   constructor(readonly errors: string[]) {
@@ -59,6 +108,8 @@ export interface RunPlanInput {
   tags?: string[]
   /** A cap given by the caller (a flag, a request). It overrides the config's budget. */
   maxCost?: { usd: number; source: string }
+  /** The suite's dimensions (see parseDimensions). A `focus` dimension is checked against the selected scenarios' rubrics. */
+  dimensions?: Record<string, string>
   env: NodeJS.ProcessEnv
   display: (file: string) => string
   names?: SelectionNames
@@ -75,12 +126,14 @@ export interface RunPlan {
 /**
  * Chooses the scenarios, checks everything that would otherwise fail halfway
  * through, and builds the cost preview. Throws a UsageError for a selection that
- * matches nothing and a PlanProblemsError for config or scenario problems. It
+ * matches nothing or a focus dimension that names no criterion of the selected
+ * scenarios, and a PlanProblemsError for config or scenario problems. It
  * calls no model and runs nothing.
  */
 export function planRun(input: RunPlanInput): RunPlan {
   const { config } = input
   const selected = selectScenarios(input.all, input.only, input.tags, input.names)
+  checkFocus(input.dimensions, selected)
   const check = crossCheck(config, selected, input.env, input.display)
   if (check.errors.length > 0) throw new PlanProblemsError(check.errors)
 

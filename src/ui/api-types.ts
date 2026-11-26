@@ -201,6 +201,11 @@ export interface SuiteListItem {
   command: string
   configFile: string
   scenarioPath: string
+  /**
+   * From `evals run --dimension key=value`. Absent when the suite has none.
+   * `focus` lists the criteria the build was made to break.
+   */
+  dimensions?: Record<string, string>
   summary: SuiteSummary
 }
 

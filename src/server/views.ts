@@ -76,6 +76,7 @@ export function suiteListItem(header: SuiteHeader, activeSuiteId: string | undef
     command: header.command,
     configFile: header.configFile,
     scenarioPath: header.scenarioPath,
+    ...(header.dimensions && Object.keys(header.dimensions).length > 0 ? { dimensions: header.dimensions } : {}),
     summary: header.summary,
   }
 }

@@ -30,6 +30,19 @@ describe('runs list', () => {
     expect(within(errorRow).getByText('No goal check')).toBeInTheDocument()
   })
 
+  it('shows a suite\'s dimensions as chips, and none for a suite without them', async () => {
+    installFetch(baseRoutes({
+      'GET /api/suites': { body: { suites: [suiteItem({ suiteId: 's-focus', dimensions: { build: 'no-confirm', focus: 'confirms-before-acting' } }), suiteItem()], warnings: [] } },
+      'GET /api/runs': { body: { runs, total: 3, warnings: [] } },
+    }))
+    renderApp('/runs')
+    const row = (await screen.findByRole('button', { name: 's-focus' })).closest('tr')!
+    const chips = within(row).getByLabelText('Dimensions')
+    expect(within(chips).getByText('build=no-confirm')).toBeInTheDocument()
+    expect(within(chips).getByText('focus=confirms-before-acting')).toBeInTheDocument()
+    expect(within(screen.getByRole('button', { name: 's3' }).closest('tr')!).queryByLabelText('Dimensions')).toBeNull()
+  })
+
   it('filters by status through the server, and searches in the page', async () => {
     const user = userEvent.setup()
     const fake = installFetch(baseRoutes({

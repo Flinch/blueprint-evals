@@ -1,11 +1,15 @@
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import {
-  anchorsFromLabels, ContaminationError, createFakeProvider, createRubricLabelJudge, evaluateJudge, formatReport, loadLabels,
+  anchorsFromLabels, ConfigSchema, ContaminationError, createFakeProvider, createRubricLabelJudge, evaluateJudge, formatReport, loadLabels,
   partition, RubricSchema, splitOf,
 } from '../src/index.js'
 import type { GradedLabel as Label, Label as AnyLabel, LabelJudge, LabelJudgement } from '../src/index.js'
+import { selectLabels } from '../src/engine/calibrate.js'
+import { buildCalibratePreview } from '../src/engine/plan.js'
 import { idInSplit, label, syntheticLabels } from './label-helpers.js'
+
+const minimalConfig = () => ConfigSchema.parse({ models: { simulator: { model: 'm' }, judge: { model: 'm' } }, targets: {} })
 
 const judgeOf = (fn: (l: Label) => LabelJudgement | Promise<LabelJudgement>, anchors: LabelJudge['anchors'] = []): LabelJudge => ({
   name: 'fake-judge', anchors, judge: async l => fn(l),
@@ -95,6 +99,53 @@ describe('evaluateJudge: what gets measured', () => {
     expect(r.warnings.join(' ')).toMatch(/no labels in the dev split/)
     const targetedOnly = [label({ id: idInSplit('dev'), sampled_by: 'targeted' })]
     expect((await evaluateJudge(targetedOnly, judgeOf(agrees), { split: 'dev' })).warnings.join(' ')).toMatch(/None of the 1 dev labels were randomly sampled/)
+  })
+
+  describe('focus-run labels', () => {
+    // Every third targeted label becomes a focus label: chosen by build, whatever the judge said.
+    const withFocus: Label[] = labels.map((l, i) => (l.sampled_by === 'targeted' && i % 3 === 0 ? { ...l, sampled_by: 'focus' as const } : l))
+    const devFocus = partition(withFocus).dev.filter(l => l.sampled_by === 'focus')
+    const devIndependent = partition(withFocus).dev.filter(l => l.sampled_by !== 'targeted')
+
+    it('measures them under selection "random", and says the set is enriched with failures', async () => {
+      expect(devFocus.length).toBeGreaterThan(0)
+      const r = await evaluateJudge(withFocus, judgeOf(agrees), { split: 'dev' })
+      expect(r.metrics.n).toBe(devIndependent.length)
+      expect(r.items.filter(i => devFocus.some(l => l.id === i.id))).toHaveLength(devFocus.length)
+      expect(r.excludedTargeted).toBe(dev.length - devIndependent.length)
+      expect(r.focusLabels).toBe(devFocus.length)
+      expect(r.warnings).toContain(
+        `${devFocus.length} of these labels come from focus runs (builds made to fail), so the set has more failures than real traffic. ` +
+          'Catch rate and false alarms are still valid; do not read the failure share as a real-world rate.',
+      )
+      expect(formatReport(r)).toMatch(/come from focus runs \(builds made to fail\)/)
+    })
+
+    it('gives the note under selection "all" too, and none at all without focus labels', async () => {
+      const all = await evaluateJudge(withFocus, judgeOf(agrees), { split: 'dev', selection: 'all' })
+      expect(all.focusLabels).toBe(devFocus.length)
+      expect(all.warnings.join(' ')).toMatch(/come from focus runs/)
+      const none = await evaluateJudge(labels, judgeOf(agrees), { split: 'dev' })
+      expect(none.focusLabels).toBe(0)
+      expect(none.warnings.join(' ')).not.toMatch(/focus runs \(builds/)
+    })
+
+    it('measures a set of focus labels alone, with no random ones', async () => {
+      const onlyFocus = [label({ id: idInSplit('dev', 'f'), sampled_by: 'focus' }), label({ id: idInSplit('dev', 'f', 1), sampled_by: 'focus', output: 'Other.' })]
+      const r = await evaluateJudge(onlyFocus, judgeOf(agrees), { split: 'dev' })
+      expect(r.metrics.n).toBe(2)
+      expect(r.warnings.join(' ')).not.toMatch(/None of the/)
+    })
+
+    it('is the same selection the engine previews, and the preview warns the same way', () => {
+      const current = withFocus
+      expect(selectLabels(current, 'dev', 'random').map(l => l.id).sort()).toEqual(devIndependent.map(l => l.id).sort())
+      expect(selectLabels(current, 'dev', 'all')).toHaveLength(dev.length)
+      const preview = buildCalibratePreview(minimalConfig(), devIndependent.length, 'dev', 'random', undefined, devFocus.length)
+      expect(preview.data.warnings.join(' ')).toMatch(new RegExp(`^${devFocus.length} of these labels come from focus runs`))
+      expect(preview.lines.join('\n')).toMatch(/NOTE: \d+ of these labels come from focus runs/)
+      expect(buildCalibratePreview(minimalConfig(), 5, 'dev', 'random').data.warnings.join(' ')).not.toMatch(/focus runs/)
+    })
   })
 
   it('sums what the judge calls cost, and does not invent a total when a price is unknown', async () => {

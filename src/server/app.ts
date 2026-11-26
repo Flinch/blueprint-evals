@@ -859,7 +859,7 @@ export async function startUiServer(options: UiServerOptions): Promise<UiServer>
         notes.push(listSuites(paths.runs).suites.length === 0 ? 'There are no saved runs yet. Run some scenarios first.' : 'Nothing is left to label: every item from the saved runs has a label.')
       } else if (queue.stats.pending === 0) notes.push('Nothing is up for review right now.')
       else if (queue.items.length === 0) notes.push(`No items for "${criterion}" are up for review.`)
-      if (!queue.stats.quotaMet) notes.push('Fewer than the required share of the labels so far are random samples, so the queue favours random items until it catches up.')
+      if (!queue.stats.quotaMet) notes.push('Fewer than the required share of the labels so far were chosen without looking at the judge (random samples and focus runs), so the queue favours random items until it catches up.')
       const body: QueueResponse = { ...queue, notes }
       return { body }
     },

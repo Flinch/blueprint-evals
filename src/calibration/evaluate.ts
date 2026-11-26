@@ -3,7 +3,9 @@ import type { ModelProvider } from '../core/interfaces.js'
 import { ScenarioSchema, type Anchor, type Rubric } from '../core/scenario.js'
 import { addUsage, judgedResponse, ZERO_USAGE, type Effort, type Trace, type Turn, type Usage } from '../core/trace.js'
 import { FRAMEWORK_VERSION } from '../core/version.js'
-import { checkLabels, contentKey, isGraded, itemIdOfLabel, resolveLabels, splitOf, type GradedLabel, type Label, type Split } from './labels.js'
+import {
+  checkLabels, contentKey, focusEnrichmentNote, isGraded, isVerdictIndependent, itemIdOfLabel, resolveLabels, splitOf, type GradedLabel, type Label, type Split,
+} from './labels.js'
 import { computeMetrics, type Metrics, type Verdict } from './metrics.js'
 
 // Measures a judge against expert labels. The judge declares the few-shot
@@ -53,9 +55,11 @@ export interface EvaluateOptions {
   /** The split to measure on. Train is never allowed: those labels may be in the prompt. */
   split: Exclude<Split, 'train'>
   /**
-   * `random` (the default) measures random-sampled labels only. Targeted labels
-   * were chosen because they looked like trouble, so they cannot estimate how
-   * accurate the judge is. `all` includes them and says so.
+   * `random` (the default) measures labels chosen without looking at the judge:
+   * the random sample and focus runs (see isVerdictIndependent). The name is
+   * kept for compatibility. Targeted labels were chosen because they looked
+   * like trouble, so they cannot estimate how accurate the judge is. `all`
+   * includes them and says so.
    */
   selection?: 'random' | 'all'
 }
@@ -96,6 +100,12 @@ export interface CalibrationReport {
   inSplit: number
   /** Labels left out because they were targeted and selection is `random`. */
   excludedTargeted: number
+  /**
+   * How many of the selected labels come from focus runs (builds made to fail).
+   * They are verdict-independent, so they count under `random`, but they enrich
+   * the set with failures. Absent from reports saved before focus runs existed.
+   */
+  focusLabels?: number
   /**
    * Labels in the split where the person said the criterion does not apply. The
    * judge graded each of these (that is how they reached the queue), so each is
@@ -172,8 +182,9 @@ export async function evaluateJudge(all: Label[], judge: LabelJudge, options: Ev
     items: naLabels.map(l => ({ id: itemIdOfLabel(l), criterion: l.criterion, critique: l.critique })),
   }
   const inSplit = splitLabels.filter(isGraded)
-  const eligible = selection === 'random' ? inSplit.filter(l => l.sampled_by === 'random') : inSplit
+  const eligible = selection === 'random' ? inSplit.filter(isVerdictIndependent) : inSplit
   const excludedTargeted = inSplit.length - eligible.length
+  const focusLabels = eligible.filter(l => l.sampled_by === 'focus').length
 
   // Decided before any judging, from the same lookups the judge uses, so the counts describe every selected item.
   const evidence: EvidenceCounts | undefined = judge.evidenceOf ? countEvidence(eligible, l => judge.evidenceOf!(l)) : undefined
@@ -222,13 +233,14 @@ export async function evaluateJudge(all: Label[], judge: LabelJudge, options: Ev
     )
   }
   if (inSplit.length === 0) warnings.push(`There are no labels in the ${options.split} split.`)
-  else if (eligible.length === 0) warnings.push(`None of the ${inSplit.length} ${options.split} labels were randomly sampled, so nothing could be measured.`)
+  else if (eligible.length === 0) warnings.push(`None of the ${inSplit.length} ${options.split} labels were randomly sampled or came from focus runs, so nothing could be measured.`)
   if (excludedTargeted > 0) {
     warnings.push(`${excludedTargeted} targeted ${options.split} label(s) were left out: they were chosen because they looked like trouble, so they would bias the rates.`)
   }
-  if (selection === 'all' && eligible.some(l => l.sampled_by === 'targeted')) {
+  if (selection === 'all' && eligible.some(l => !isVerdictIndependent(l))) {
     warnings.push('Targeted labels are included, so these rates describe the sample reviewed, not the judge in general.')
   }
+  if (focusLabels > 0) warnings.push(focusEnrichmentNote(focusLabels))
   if (errors.length > 0) {
     warnings.push(`${errors.length} of ${eligible.length} items could not be judged and are not in the rates. Fix the cause before trusting them.`)
   }
@@ -244,6 +256,7 @@ export async function evaluateJudge(all: Label[], judge: LabelJudge, options: Ev
     selection,
     inSplit: inSplit.length,
     excludedTargeted,
+    focusLabels,
     notApplicable,
     metrics,
     items,

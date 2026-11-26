@@ -208,6 +208,25 @@ export function RunsPage() {
   )
 }
 
+/** A suite's `--dimension` labels as small chips. `focus` is marked: that build was made to break those criteria. */
+function DimensionChips({ dimensions }: { dimensions?: Record<string, string> }) {
+  const entries = Object.entries(dimensions ?? {})
+  if (entries.length === 0) return null
+  return (
+    <div className="row" style={{ gap: '0.3rem', flexWrap: 'wrap', marginTop: '0.3rem' }} aria-label="Dimensions">
+      {entries.map(([k, v]) => (
+        <span
+          key={k}
+          className={`badge badge-tag${k === 'focus' ? ' badge-accent' : ''}`}
+          title={k === 'focus' ? 'This build was made to break these criteria. All of its items for them go to the review queue.' : undefined}
+        >
+          {k}={v}
+        </span>
+      ))}
+    </div>
+  )
+}
+
 function SuiteTable({ suites, selected, onSelect }: { suites: SuiteListItem[]; selected: string; onSelect(id: string): void }) {
   return (
     <div className="card" style={{ padding: 0 }}>
@@ -232,6 +251,7 @@ function SuiteTable({ suites, selected, onSelect }: { suites: SuiteListItem[]; s
                   <button type="button" className="link-btn mono break" aria-pressed={selected === s.suiteId} onClick={() => onSelect(s.suiteId)} title="Show only this suite's runs">
                     {s.suiteId}
                   </button>
+                  <DimensionChips dimensions={s.dimensions} />
                 </td>
                 <td><SuiteStateBadge state={s.state} /></td>
                 <td className="small">{shortDate(s.startedAt)}</td>

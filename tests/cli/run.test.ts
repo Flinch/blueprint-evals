@@ -3,7 +3,8 @@ import { join } from 'node:path'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { createStubAgent } from '../../examples/stub-agent/agent.js'
 import { runCli } from '../../src/cli/main.js'
-import { createFakeProvider, FRAMEWORK_VERSION } from '../../src/index.js'
+import { parseDimensions } from '../../src/engine/run.js'
+import { createFakeProvider, FRAMEWORK_VERSION, listSuites, storePaths } from '../../src/index.js'
 import { approvingProvider, examples, exampleConfigFor, harness, tempDir, writeFiles } from './harness.js'
 
 const scenarios = join(examples, 'scenarios')
@@ -312,6 +313,82 @@ targets:
       const h = harness()
       expect(await runCli(['run', scenarios, '--config', join(dir, 'c.yaml'), '--yes'], h.io)).toBe(2)
       expect(h.stderr()).toMatch(/models\.simulator\.provider is "openai", which is not supported/)
+    })
+  })
+  describe('--dimension', () => {
+    const MODEL = 'reschedule-tomorrow-3pm' // its rubric has confirms-before-acting and no-medical-advice
+    const saved = (h: ReturnType<typeof harness>) => listSuites(storePaths(h.io.workdir!).runs).suites
+
+    it('saves the dimensions on the suite record, and accepts several focus criteria', async () => {
+      const h = harness({ provider: approvingProvider() })
+      const code = await runCli(
+        ['run', scenarios, '--config', goodConfig, '--only', MODEL, '--yes', '--dimension', 'build=no-confirm', '--dimension', 'focus=confirms-before-acting, no-medical-advice'],
+        h.io,
+      )
+      expect(h.stderr()).toBe('')
+      expect(code).toBe(0)
+      const [suite] = saved(h)
+      expect(suite!.dimensions).toEqual({ build: 'no-confirm', focus: 'confirms-before-acting, no-medical-advice' })
+    })
+
+    it('saves no dimensions field without the flag', async () => {
+      const h = harness()
+      expect(await runCli(['run', scenarios, '--config', goodConfig, '--only', DETERMINISTIC], h.io)).toBe(0)
+      expect(saved(h)[0]!.dimensions).toBeUndefined()
+    })
+
+    it('refuses a focus criterion that no selected scenario has, before anything is asked, built or spent', async () => {
+      const provider = approvingProvider()
+      const h = harness({ isTTY: true, answer: true, provider })
+      const code = await runCli(['run', scenarios, '--config', goodConfig, '--only', MODEL, '--dimension', 'focus=confirms-before-acting,ghost-criterion'], h.io)
+      expect(code).toBe(2)
+      expect(h.stderr()).toMatch(/focus names criteria that are in none of the selected scenarios' rubrics: ghost-criterion\./)
+      expect(h.stderr()).toMatch(/confirms-before-acting, no-medical-advice/)
+      expect(h.questions).toEqual([])
+      expect(h.providersCreated()).toBe(0)
+      expect(provider.calls).toHaveLength(0)
+      expect(h.stdout()).not.toMatch(/Cost preview/)
+      expect(saved(h)).toEqual([])
+    })
+
+    it('refuses focus on scenarios with no rubric at all', async () => {
+      const h = harness()
+      expect(await runCli(['run', scenarios, '--config', goodConfig, '--only', DETERMINISTIC, '--dimension', 'focus=confirms-before-acting'], h.io)).toBe(2)
+      expect(h.stderr()).toMatch(/no selected scenario has a rubric/)
+    })
+
+    it('rejects a malformed pair, a bad key, an empty value and a repeated key with exit 2', async () => {
+      for (const [dims, message] of [
+        [['build'], /--dimension must be key=value, got "build"/],
+        [['Build=x'], /--dimension key "Build" is not valid/],
+        [['1build=x'], /key "1build" is not valid/],
+        [['=x'], /key "" is not valid/],
+        [['build='], /--dimension build needs a value/],
+        [['build=  '], /--dimension build needs a value/],
+        [['build=a', 'build=b'], /--dimension build is given more than once/],
+        [['focus=,'], /--dimension focus needs at least one criterion id/],
+      ] as const) {
+        const h = harness()
+        const argv = ['run', scenarios, '--config', goodConfig, '--only', DETERMINISTIC, ...dims.flatMap(d => ['--dimension', d])]
+        expect(await runCli(argv, h.io), dims.join(' ')).toBe(2)
+        expect(h.stderr()).toMatch(/^evals run: /)
+        expect(h.stderr()).toMatch(message)
+        expect(saved(h)).toEqual([])
+      }
+    })
+
+    it('parses pairs: the value keeps any later "=", keys may hold digits, "_" and "-"', () => {
+      expect(parseDimensions(undefined)).toBeUndefined()
+      expect(parseDimensions([])).toBeUndefined()
+      expect(parseDimensions(['prompt_v-2=a=b', 'model= opus '])).toEqual({ 'prompt_v-2': 'a=b', model: 'opus' })
+    })
+
+    it('is described in the help', async () => {
+      const h = harness()
+      expect(await runCli(['run', '--help'], h.io)).toBe(0)
+      expect(h.stdout()).toMatch(/--dimension <k=v>/)
+      expect(h.stdout()).toMatch(/focus=<criterion id>/)
+      expect(h.stdout()).not.toContain('\u2014')
     })
   })
 })

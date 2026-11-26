@@ -1,8 +1,8 @@
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import {
-  anchorsFromLabels, checkLabels, contentKey, loadLabels, parseLabels, partition, SplitViolationError, splitOf, splitOfKey,
-  SPLIT_PROPORTIONS,
+  anchorsFromLabels, checkLabels, contentKey, focusEnrichmentNote, isVerdictIndependent, loadLabels, parseLabels, partition, resolveLabels, SplitViolationError, splitOf,
+  splitOfKey, SPLIT_PROPORTIONS,
 } from '../src/index.js'
 import { label } from './label-helpers.js'
 
@@ -27,6 +27,27 @@ describe('parsing labels', () => {
       expect(() => parseLabels(JSON.stringify(bad)), field).toThrow(new RegExp(field))
     }
     expect(() => parseLabels(line({ critique: '' }))).toThrow(/critique/)
+  })
+
+  it('accepts focus as a way an item was sampled, and still reads files written before it existed', () => {
+    expect(parseLabels(line({ sampled_by: 'focus' }))[0]!.sampled_by).toBe('focus')
+    expect(() => parseLabels(line({ sampled_by: 'judge-picked' }))).toThrow(/sampled_by/)
+    // An older file: only random and targeted labels, written by hand.
+    const older = '{"id":"a","criterion":"c","output":"o","verdict":"pass","critique":"ok","labeler":"x","sampled_by":"random","at":"2026-01-01T00:00:00Z"}\n' +
+      '{"id":"b","criterion":"c","output":"p","verdict":"fail","critique":"no","labeler":"x","sampled_by":"targeted","at":"2026-01-01T00:00:00Z"}\n'
+    expect(parseLabels(older).map(l => l.sampled_by)).toEqual(['random', 'targeted'])
+  })
+
+  it('treats random and focus labels as verdict-independent, and targeted ones as not', () => {
+    expect(isVerdictIndependent({ sampled_by: 'random' })).toBe(true)
+    expect(isVerdictIndependent({ sampled_by: 'focus' })).toBe(true)
+    expect(isVerdictIndependent({ sampled_by: 'targeted' })).toBe(false)
+  })
+
+  it('keeps a revision from changing a focus label into another kind of sample', () => {
+    const original = label({ id: 'run-1:c', group: 'run-1', sampled_by: 'focus' })
+    const revision = { ...original, id: 'run-1:c~r1', replaces: 'run-1:c', sampled_by: 'random' as const, verdict: 'pass' as const }
+    expect(() => resolveLabels([original, revision])).toThrow(/sampled_by/)
   })
 
   it('rejects a stored split, since the split is derived and could otherwise be set by hand', () => {
@@ -128,6 +149,20 @@ describe('checkLabels', () => {
   it('warns when too few labels were randomly sampled', () => {
     const labels = Array.from({ length: 10 }, (_, i) => label({ id: `x-${i}`, output: `o${i}`, sampled_by: i === 0 ? 'random' : 'targeted' }))
     expect(checkLabels(labels).join(' ')).toMatch(/Only 10% of labels were randomly sampled/)
+  })
+
+  it('counts focus-run labels toward the share', () => {
+    const labels = Array.from({ length: 10 }, (_, i) => label({ id: `f-${i}`, output: `o${i}`, sampled_by: i < 3 ? 'focus' : 'targeted' }))
+    expect(checkLabels(labels).join(' ')).not.toMatch(/Only/)
+    const fewer = labels.map((l, i) => (i === 2 ? { ...l, sampled_by: 'targeted' as const } : l))
+    expect(checkLabels(fewer).join(' ')).toMatch(/Only 20% of labels were randomly sampled or came from focus runs/)
+  })
+
+  it('words the focus note with the count and the prevalence caveat', () => {
+    const note = focusEnrichmentNote(7)
+    expect(note).toMatch(/^7 of these labels come from focus runs \(builds made to fail\)/)
+    expect(note).toMatch(/Catch rate and false alarms are still valid; do not read the failure share as a real-world rate\./)
+    expect(note).not.toContain('\u2014')
   })
 
   it('has nothing to say about a healthy set', () => {

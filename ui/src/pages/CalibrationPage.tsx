@@ -55,7 +55,7 @@ function HowToRead() {
         <li><strong>Confusion matrix.</strong> Rows are what the expert said, columns what the judge said. The bottom-left cell in red is the dangerous one: the expert failed it and the judge passed it.</li>
         <li><strong>Prevalence and accuracy.</strong> Accuracy looks high when almost everything passes. Read it next to the share of labels the expert passed.</li>
         <li><strong>Kappa.</strong> Agreement beyond chance. It swings widely on small or lopsided samples, so treat it as secondary.</li>
-        <li><strong>Random or all.</strong> Random uses only randomly sampled labels, which can estimate the judge's accuracy. All adds labels picked because they looked like trouble, and then the rates describe the sample reviewed.</li>
+        <li><strong>Random or all.</strong> Random uses only labels chosen without looking at the judge (the random sample and focus runs), which can estimate the judge's accuracy. Focus runs come from builds made to fail, so they raise the share of failures. The rates still hold, but the pass share no longer describes real traffic. All adds labels picked because they looked like trouble, and then the rates describe the sample reviewed.</li>
       </ul>
       <p>Disagreements are listed with both critiques side by side. Reading them is the point of the exercise: they show what the judge misses and where the rubric is unclear.</p>
       <p>For each one, first decide whether the judge misread the rubric or followed a rule you disagree with. The second is fixed in the rubric: open the criterion, change its wording and its worked examples together, then measure again on dev.</p>
@@ -95,8 +95,8 @@ export function CalibrationReportView({ record }: { record: CalibrationRecord })
           <dt>Judge</dt><dd>{r.judge}</dd>
           <dt>Rubric</dt><dd>{record.rubricId} version {record.rubricVersion}</dd>
           <dt>Split</dt><dd>{r.split}</dd>
-          <dt>Selection</dt><dd>{r.selection === 'random' ? 'random labels only' : 'all labels, including targeted'}</dd>
-          <dt>Measured</dt><dd>{m.n} of {r.inSplit} labels in the split{r.excludedTargeted > 0 ? `, ${r.excludedTargeted} targeted left out` : ''}</dd>
+          <dt>Selection</dt><dd>{r.selection === 'random' ? 'labels chosen without looking at the judge (random sample and focus runs)' : 'all labels, including targeted'}</dd>
+          <dt>Measured</dt><dd>{m.n} of {r.inSplit} labels in the split{r.excludedTargeted > 0 ? `, ${r.excludedTargeted} targeted left out` : ''}{r.focusLabels ? `, ${r.focusLabels} from focus runs` : ''}</dd>
           {r.evidence ? (
             <>
               <dt>Evidence</dt>
@@ -324,7 +324,7 @@ export function CalibrationPage() {
                   <div className="form-label" id="sel-label">Which labels</div>
                   <label className="check-row" style={{ border: '1px solid var(--border)' }}>
                     <input type="radio" name="selection" checked={selection === 'random'} onChange={() => { setSelection('random'); reset() }} />
-                    <span><strong>Random only</strong> (default). Targeted labels were picked because they looked like trouble, so they would bias the rates.</span>
+                    <span><strong>Random only</strong> (default). Labels chosen without looking at the judge: the random sample and focus runs. Targeted labels were picked because they looked like trouble, so they would bias the rates.</span>
                   </label>
                   <label className="check-row" style={{ border: '1px solid var(--border)', borderTop: 'none' }}>
                     <input type="radio" name="selection" checked={selection === 'all'} onChange={() => { setSelection('all'); reset() }} />

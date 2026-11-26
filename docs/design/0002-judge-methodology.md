@@ -312,7 +312,7 @@ Blueprint, a CLI, or a hand-edited file.
 | `verdict` | `pass` or `fail`, from the human. There is no N/A: a labelled item is applicable |
 | `critique` | Required on every label, not only disagreements. The post's training material is exactly the confirmations with a critique |
 | `labeler` | Who labelled it |
-| `sampled_by` | `random` or `targeted` |
+| `sampled_by` | `random`, `focus` or `targeted`. See [Focus runs](#focus-runs) |
 | `at` | ISO timestamp |
 | `replaces` | Optional. Set only on a revision: the id of the line it supersedes. See [Changing a label after seeing the judge](#changing-a-label-after-seeing-the-judge) |
 
@@ -355,8 +355,9 @@ one is rejected.
   either class has fewer than 30 labels in the evaluated set or the total is
   under 60. These are the post's own rules
   of thumb, applied as warnings, not cutoffs.
-- Accuracy metrics use random-sampled labels only by default. Targeted labels
-  feed discovery and anchors. `selection: 'all'` includes them and the report
+- Accuracy metrics use verdict-independent labels only by default: random
+  samples and focus runs (see [Focus runs](#focus-runs)). The selection is still
+  called `random`. Targeted labels feed discovery and anchors. `selection: 'all'` includes them and the report
   says the rates then describe the sample reviewed.
 - An item the judge could not judge (timeout, refusal, invalid output) is
   reported and kept out of the rates, never silently dropped.
@@ -369,6 +370,31 @@ one is rejected.
 The review queue draws targeted items (failures, runs that disagree with
 repeats) and a random quota, which defaults to at least 30 percent of reviewed
 items. Every label records which way it was sampled.
+
+A random or focus label counts toward the quota, because neither was chosen by
+looking at the judge.
+
+### Focus runs
+
+What biases calibration is choosing labels by the judge's verdict: a set picked
+because the judge failed it says nothing about the failures the judge missed.
+Any selection that does not depend on the verdict is as good as a random sample
+for the true positive and true negative rates, because each rate is computed
+within one expert class.
+
+A focus run uses this. A build is deliberately broken on one criterion and run
+with `evals run --dimension focus=<criterion id>` (several ids may be comma
+separated). Every applicable conversation from that suite is queued for that
+criterion, whatever the judge said, and its labels record `sampled_by: focus`.
+Selection is by build, so the judge's catch rate and false-alarm rate measured on
+these labels stay unbiased, and the labels count under the `random` selection
+and toward the quota.
+
+The caveat is prevalence. A broken build fails far more often than real traffic,
+so a set with focus labels has more expert failures than production. Accuracy,
+kappa and the share of labels the expert passed then describe the enriched set
+only. Do not read them as real-world rates. The report says how many measured labels
+came from focus runs whenever there are any.
 
 Labelling one criterion at a time (the review queue's criterion mode) filters
 the queue after this sampling. Which items are up for review, how each was

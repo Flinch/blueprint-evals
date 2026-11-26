@@ -388,7 +388,7 @@ describe('blind labelling: validation and controls', () => {
     renderApp('/classify')
     const quota = await screen.findByLabelText('Random sampling quota')
     expect(within(quota).getByText('Behind')).toBeInTheDocument()
-    expect(within(quota).getByText(/20% of your 5 labels are random samples\. The minimum is 30%/)).toBeInTheDocument()
+    expect(within(quota).getByText(/20% of your 5 labels are random samples or from focus runs\. The minimum is 30%/)).toBeInTheDocument()
     const summary = await screen.findByLabelText('Labelled so far')
     expect(within(summary).getByText('5')).toBeInTheDocument()
     expect(screen.getByText(/0 labelled this session, 2 left in this batch, 4 up for review in total/)).toBeInTheDocument()
@@ -585,6 +585,21 @@ describe('labels list', () => {
     await user.selectOptions(screen.getByLabelText('Verdict'), '')
     await user.selectOptions(screen.getByLabelText('Labeler'), 'Sam')
     expect(screen.queryByText('hand-1')).toBeNull()
+  })
+
+  it('names focus-run labels, filters by them and counts them in the summary', async () => {
+    const user = userEvent.setup()
+    const withFocus = [...labels, savedLabel({ id: 'run-f:confirms-before-acting', group: 'run-f', sampled_by: 'focus', critique: 'Booked without asking.' })]
+    installFetch(routes({
+      'GET /api/labels': { body: { file: 'f', labels: withFocus, stats: labelStatsFixture({ total: 3, random: 2, focus: 1, targeted: 1, randomShare: 2 / 3, labelers: ['Alex', 'Sam'] }) } },
+    }))
+    renderApp('/classify/labels')
+    expect(await screen.findByText('run-f:confirms-before-acting')).toBeInTheDocument()
+    expect(screen.getByText(/1 random, 1 from focus runs, 1 targeted\./)).toBeInTheDocument()
+    expect(screen.getByText('focus run')).toBeInTheDocument()
+    await user.selectOptions(screen.getByLabelText('Sampled'), 'focus')
+    expect(screen.queryByText('hand-1')).toBeNull()
+    expect(screen.getByText('run-f:confirms-before-acting')).toBeInTheDocument()
   })
 
   it('reveals the judge for a saved label, and explains a label that cannot be revealed', async () => {
