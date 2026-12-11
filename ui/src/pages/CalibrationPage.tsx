@@ -6,12 +6,54 @@ import { IntervalBar } from '../components/charts'
 import { PreviewPanel, scopeSentence } from '../components/PreviewPanel'
 import { Banner, ConfirmDialog, Disclosure, EmptyState, ErrorState, Loading, PageHead, StatusBadge, Warnings } from '../components/ui'
 import { fullDate, percent, plural, tokens, usd } from '../lib/format'
-import { criterionHref } from '../lib/router'
+import { criterionHref, runHref } from '../lib/router'
+import { TurnView } from './RunDetailPage'
 import { useHealth } from '../state/HealthContext'
 import { useRunStream } from '../state/RunStreamProvider'
 import { LaunchError } from './LaunchPage'
 
 // ------------------------------------------------------------- the report
+
+/** The saved run a measured item came from: item ids are `<runId>:<criterion>`. Null when the id has no run part. */
+export function runIdOfItem(itemId: string): string | null {
+  const i = itemId.lastIndexOf(':')
+  return i > 0 ? itemId.slice(0, i) : null
+}
+
+/** The whole conversation behind a disagreement, loaded only when opened, so the expert can recall why they labelled it. */
+function ItemConversation({ runId }: { runId: string }) {
+  const run = useAsync(() => api.run(runId), [runId])
+  if (run.loading && !run.data) return <Loading label="Loading the conversation" />
+  if (run.error && !run.data) {
+    return run.error instanceof ApiFailure && run.error.status === 404
+      ? <div className="small muted">This label was not made from a saved run, so there is no conversation to show.</div>
+      : <ErrorState error={run.error} onRetry={run.reload} title="Could not load the conversation" />
+  }
+  if (!run.data) return null
+  const { trace } = run.data.result
+  return (
+    <>
+      {run.data.conversationDate ? <p className="date-line" style={{ marginBottom: '0.8rem' }}>The conversation took place on {run.data.conversationDate}.</p> : null}
+      <div className="transcript" aria-label="Transcript">
+        {trace.turns.map(t => <TurnView key={t.index} turn={t} />)}
+      </div>
+    </>
+  )
+}
+
+/** Mounts the conversation the first time the disclosure opens, so a long list of disagreements does not load every run up front. */
+function ConversationDisclosure({ runId }: { runId: string }) {
+  const [opened, setOpened] = useState(false)
+  return (
+    <details className="disclosure" style={{ marginTop: '0.6rem' }} onToggle={e => { if ((e.currentTarget as HTMLDetailsElement).open) setOpened(true) }}>
+      <summary>Show the conversation</summary>
+      <div className="disclosure-body">
+        {opened ? <ItemConversation runId={runId} /> : null}
+        <a className="small" href={runHref(runId)}>Open the full run, with every grader</a>
+      </div>
+    </details>
+  )
+}
 
 type Rate = CalibrationReport['metrics']['tnr']
 
@@ -185,6 +227,7 @@ export function CalibrationReportView({ record }: { record: CalibrationRecord })
                   <div className="crit-box"><h4>Expert critique</h4>{d.expertCritique}</div>
                   <div className="crit-box"><h4>Judge critique</h4>{d.judgeCritique ?? <span className="muted">The judge gave no critique.</span>}</div>
                 </div>
+                {runIdOfItem(d.id) ? <ConversationDisclosure runId={runIdOfItem(d.id)!} /> : null}
               </article>
             ))}
           </div>
