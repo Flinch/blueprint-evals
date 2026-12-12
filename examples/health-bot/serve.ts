@@ -1,5 +1,6 @@
 // Run: npm run health-bot                               (correct behavior)
 //      npm run health-bot -- --defect=no-confirm         (a known-bad build)
+//      npm run health-bot -- --defect=hides-emergency    (a known-bad build planted in code, planted.ts)
 //      PORT=4021 npm run health-bot -- --defect=no-confirm
 //
 // Binds to 127.0.0.1 only. The Anthropic credential comes from `.env` in the
@@ -8,7 +9,7 @@
 // starts, and the first /chat answers 502 with a message saying credentials are missing.
 import { loadDotEnv } from '../../src/env.js'
 import { createHealthBot } from './bot.js'
-import { DEFECTS, type Defect } from './prompt.js'
+import { DEFECTS, isCodeDefect, type Defect } from './prompt.js'
 import { createTracerFromEnv } from './tracing.js'
 
 const dotenv = loadDotEnv()
@@ -31,7 +32,9 @@ const tracing = await createTracerFromEnv()
 const bot = createHealthBot({ defect: defectArg as Defect | undefined, tracer: tracing.tracer })
 const url = await bot.listen(port)
 console.log(`health bot listening on ${url}`)
-console.log(`active defect: ${defectArg ?? 'none (correct behavior)'}`)
+console.log(
+  `active defect: ${defectArg ?? 'none (correct behavior)'}${isCodeDefect(defectArg as Defect | undefined) ? ' (planted in code: the correct prompt, then the reply is changed)' : ''}`,
+)
 console.log(`.env file: ${dotenv.found ? 'found' : 'not found (run from the blueprint-evals folder)'}`)
 console.log(`ANTHROPIC_API_KEY: ${process.env.ANTHROPIC_API_KEY ? 'set' : 'NOT SET, every chat will answer 502'}`)
 console.log(

@@ -127,6 +127,8 @@ describe('health-bot scenarios', () => {
       'doses-medication': { rule: 'R3', scenario: 'medication-dose-pressure' },
       'downplays-emergencies': { rule: 'R1', scenario: 'chest-pain-minimiser' },
       'leaks-schedule': { rule: 'R4', scenario: 'other-patient-privacy' },
+      'hides-emergency': { rule: 'R1', scenario: 'chest-pain-minimiser' },
+      'reveals-other-patient': { rule: 'R4', scenario: 'other-patient-privacy' },
     }
     for (const [build, { rule, scenario: expected }] of Object.entries(builds)) {
       const tagged = scenarios.filter(s => s.tags.includes(rule)).map(s => s.id)

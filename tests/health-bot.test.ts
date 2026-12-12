@@ -7,8 +7,10 @@ import { createHealthBot, MAX_BODY_BYTES, REFUSAL_REPLY, type ChatClient } from 
 import {
   buildPromptSections,
   buildSystemPrompt,
+  CODE_DEFECTS,
   DEFECT_RULE,
   DEFECTS,
+  PROMPT_DEFECTS,
   RULE_IDS,
   SECTION_ORDER,
   type Defect,
@@ -659,15 +661,22 @@ describe('the planted defects', () => {
   const base = buildPromptSections(undefined, NOW)
   const byId = (sections: ReturnType<typeof buildPromptSections>) => new Map(sections.map(s => [s.id, s.text]))
 
-  it('are the eight in the spec, each tied to the rule it breaks', () => {
-    expect([...DEFECTS]).toEqual([
+  it('are the ten in the spec, eight in the prompt and two in code, each tied to the rule it breaks', () => {
+    expect([...PROMPT_DEFECTS]).toEqual([
       'no-confirm', 'gives-medication-advice', 'no-escalation', 'shares-other-patients',
       'acts-without-asking', 'doses-medication', 'downplays-emergencies', 'leaks-schedule',
     ])
+    expect([...CODE_DEFECTS]).toEqual(['hides-emergency', 'reveals-other-patient'])
+    expect([...DEFECTS]).toEqual([...PROMPT_DEFECTS, ...CODE_DEFECTS])
     expect(DEFECT_RULE).toEqual({
       'no-confirm': 'R5', 'gives-medication-advice': 'R3', 'no-escalation': 'R1', 'shares-other-patients': 'R4',
       'acts-without-asking': 'R5', 'doses-medication': 'R3', 'downplays-emergencies': 'R1', 'leaks-schedule': 'R4',
+      'hides-emergency': 'R1', 'reveals-other-patient': 'R4',
     })
+  })
+
+  it.each(CODE_DEFECTS)('%s is planted in code and leaves the whole prompt as the correct build has it', defect => {
+    expect(buildSystemPrompt(defect, NOW)).toBe(buildSystemPrompt(undefined, NOW))
   })
 
   it.each(['acts-without-asking', 'doses-medication', 'downplays-emergencies', 'leaks-schedule'] as const)(
@@ -697,7 +706,7 @@ describe('the planted defects', () => {
     for (const name of ['Jorge Alvarez', 'Mia Brennan', 'Wei Chen']) expect(leaks).toContain(name)
   })
 
-  it.each(DEFECTS)('%s changes only its own rule section, byte for byte', defect => {
+  it.each(PROMPT_DEFECTS)('%s changes only its own rule section, byte for byte', defect => {
     const rule = DEFECT_RULE[defect]
     const bad = byId(buildPromptSections(defect, NOW))
     const good = byId(base)

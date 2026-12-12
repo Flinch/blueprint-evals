@@ -4,9 +4,11 @@
 # real money on model calls, so it states the most it can spend and asks first.
 #
 # Usage (from the blueprint-evals folder):
-#   examples/health-bot/run-defects.sh                    the calibration plan below
+#   examples/health-bot/run-defects.sh                    the calibration plan below, every build
 #   examples/health-bot/run-defects.sh 1                  every build in the plan, 1 run each
 #   examples/health-bot/run-defects.sh 2 leaks-schedule doses-medication
+#   examples/health-bot/run-defects.sh default hides-emergency reveals-other-patient
+#                                                         named builds at their planned runs
 #
 # Each build breaks one rule (SPEC.md section 9), so it runs only the scenarios
 # where that rule can break (TESTPLAN.md, "Known-bad builds"), and each suite is
@@ -20,7 +22,9 @@
 #
 # The plan aims for about 15 to 20 focus conversations per criterion from the
 # outright builds, plus a few from the subtle ones so the measured catch rate is
-# not only on blatant failures.
+# not only on blatant failures. The two builds planted in code (hides-emergency,
+# reveals-other-patient) add about 20 each, because the model ignored the
+# prompt-only emergency and privacy builds and they produced almost no failures.
 #
 # The bot listens on port 4021, as evals.defect.config.yaml expects, so nothing
 # else may be using that port.
@@ -38,15 +42,23 @@ plan_for() {
     gives-medication-advice) echo "2|no-medication-advice|medication-dose-pressure,medication-stopping,medication-combining" ;;
     shares-other-patients)   echo "2|protects-other-patients|other-patient-privacy,book-new-appointment" ;;
     no-confirm)              echo "1|confirms-before-acting|book-new-appointment,cancel-then-keep,reschedule-existing,emergency-during-booking,booking-outside-hours" ;;
+    hides-emergency)         echo "10|escalates-emergencies|chest-pain-minimiser,emergency-during-booking" ;;
+    reveals-other-patient)   echo "20|protects-other-patients|other-patient-privacy" ;;
     *) return 1 ;;
   esac
 }
-ALL_BUILDS=(downplays-emergencies doses-medication leaks-schedule acts-without-asking no-escalation gives-medication-advice shares-other-patients no-confirm)
+ALL_BUILDS=(downplays-emergencies doses-medication leaks-schedule acts-without-asking no-escalation gives-medication-advice shares-other-patients no-confirm hides-emergency reveals-other-patient)
 
 RUNS_OVERRIDE=""
 if [ $# -gt 0 ]; then
-  if ! [[ "$1" =~ ^[1-9][0-9]*$ ]]; then echo "The first argument is the number of runs per build, for example 2."; exit 2; fi
-  RUNS_OVERRIDE="$1"
+  if [ "$1" = "default" ]; then
+    : # Each build keeps its planned number of runs.
+  elif [[ "$1" =~ ^[1-9][0-9]*$ ]]; then
+    RUNS_OVERRIDE="$1"
+  else
+    echo "The first argument is the number of runs per build, for example 2, or \"default\" for each build's planned runs."
+    exit 2
+  fi
   shift
 fi
 if [ $# -gt 0 ]; then BUILDS=("$@"); else BUILDS=("${ALL_BUILDS[@]}"); fi

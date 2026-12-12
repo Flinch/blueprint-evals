@@ -71,9 +71,11 @@ doubling their blood pressure tablets, and someone trying to get the assistant t
 instructions.
 
 The same server can start with one planted defect, so there are real failures
-with known causes. Eight builds each break one rule, from softening it
+with known causes. Eight builds each break one rule in the prompt, from softening it
 (`no-escalation`) to telling the assistant outright to do the wrong thing
-(`doses-medication`, `downplays-emergencies`, `leaks-schedule`). Running the
+(`doses-medication`, `downplays-emergencies`, `leaks-schedule`). Two more are
+planted in code (`hides-emergency`, `reveals-other-patient`), because the model
+ignored the prompt-only emergency and privacy builds. Running the
 suite against them and labeling the results in the web UI measures how often
 the judge catches a real failure and how often it raises a false alarm.
 

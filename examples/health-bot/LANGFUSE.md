@@ -31,7 +31,10 @@ message, every reply and every tool argument. It is sent to Langfuse's servers.
 | Tool span | One tool call, a child of the turn. Named after the tool (`book_appointment`, ...). Input is the arguments, output is the status the tool returned. A tool that returns an error status is marked `ERROR`. |
 
 Every trace is tagged `defect:none` or `defect:<name>` (the `--defect=` build of the bot),
-and carries the bot model as metadata. A turn that fails (HTTP 502) is recorded with level
+and carries the bot model as metadata. On a build planted in code (`hides-emergency`,
+`reveals-other-patient`) it also carries `defect-variant:<a|b|c>`, the variant that
+conversation got (SPEC.md section 9). The trace output is the reply the patient saw. The
+generations and tool spans keep what the model really did. A turn that fails (HTTP 502) is recorded with level
 `ERROR` and the same fixed message the caller got. Provider error details are never recorded.
 
 A turn with two tool rounds looks like this in the trace tree:
