@@ -5,6 +5,7 @@ import type {
 import { ApiFailure, api, describeError } from '../api/client'
 import { useAsync } from '../api/useAsync'
 import { Banner, ConfirmDialog, CriticalMarker, EmptyState, ErrorState, Loading, PageHead, Warnings } from '../components/ui'
+import { isStaticDemo } from '../lib/demo'
 import { fullDate, plural, shortDate, tokens, usd } from '../lib/format'
 import { criterionHref, href, runHref } from '../lib/router'
 import { LaunchError } from './LaunchPage'
@@ -53,7 +54,7 @@ function Draft({ draft }: { draft: NonNullable<FindingsResponse['summary']> }) {
         Drafted by {r.model.model} on {fullDate(r.at)} from {plural(r.findings, 'finding')}, for {usd(r.usage.costUsd)}. This is a draft: check each proposal against the findings below before anyone acts on it.
       </p>
       {draft.current ? null : (
-        <Banner kind="warning" role="status">The findings changed since this draft was written. Suggest fixes again for a draft that matches them.</Banner>
+        <Banner kind="warning" role="status">The findings changed since this draft was written.{isStaticDemo() ? null : ' Suggest fixes again for a draft that matches them.'}</Banner>
       )}
       <Warnings items={r.warnings} title="Notes on this draft" />
       {r.fixes.length === 0 ? <p className="small">The draft has no proposals.</p> : null}
@@ -81,7 +82,7 @@ function CriterionSection({ c }: { c: CriterionFindings }) {
           <h4>Rule{c.rubricId ? ` (rubric ${c.rubricId}, version ${c.rubricVersion})` : ''}</h4>
           {c.text ?? <span className="muted">No loaded rubric has this criterion, so its wording is not shown.</span>}
         </div>
-        <a className="small" href={criterionHref(c.criterion, c.rubricId)}>View or edit this criterion</a>
+        <a className="small" href={criterionHref(c.criterion, c.rubricId)}>{isStaticDemo() ? 'View this criterion' : 'View or edit this criterion'}</a>
         {c.findings.map((f, i) => (
           <article key={f.itemId} className="card-sm stack" aria-label={`Finding ${i + 1} for ${c.criterion}`}>
             <div className="row">
@@ -190,6 +191,8 @@ export function FindingsPage({ initial = {}, onFilters }: { initial?: FindingsSu
 
   const data = report.data
   const pv = preview?.response
+  // The read-only demo has one saved report per rubric and criterion, and no model to draft fixes with.
+  const readOnly = isStaticDemo()
 
   return (
     <>
@@ -199,10 +202,12 @@ export function FindingsPage({ initial = {}, onFilters }: { initial?: FindingsSu
       />
 
       <form className="filters" aria-label="Filter the findings" onSubmit={e => e.preventDefault()}>
-        <div className="form-group">
-          <label className="form-label" htmlFor="f-since">Runs since</label>
-          <input id="f-since" type="date" className="form-input" value={filters.since ?? ''} onChange={e => update({ ...filters, since: e.target.value })} />
-        </div>
+        {readOnly ? null : (
+          <div className="form-group">
+            <label className="form-label" htmlFor="f-since">Runs since</label>
+            <input id="f-since" type="date" className="form-input" value={filters.since ?? ''} onChange={e => update({ ...filters, since: e.target.value })} />
+          </div>
+        )}
         <div className="form-group">
           <label className="form-label" htmlFor="f-rubric">Rubric</label>
           <select id="f-rubric" className="form-select" value={filters.rubric ?? ''} onChange={e => update({ ...filters, rubric: e.target.value, criterion: undefined })}>
@@ -229,11 +234,15 @@ export function FindingsPage({ initial = {}, onFilters }: { initial?: FindingsSu
           {exporting === 'copy' ? <span className="spinner" aria-hidden="true" /> : null}
           Copy as Markdown
         </button>
-        <button type="button" className="btn btn-primary" onClick={askToSummarise} disabled={busy !== null || !data || data.criteria.length === 0}>
-          {busy === 'preview' ? <span className="spinner" aria-hidden="true" /> : null}
-          Suggest fixes
-        </button>
-        <span className="small muted">Suggest fixes asks the judge model for a draft. You see the cost and confirm first.</span>
+        {readOnly ? null : (
+          <>
+            <button type="button" className="btn btn-primary" onClick={askToSummarise} disabled={busy !== null || !data || data.criteria.length === 0}>
+              {busy === 'preview' ? <span className="spinner" aria-hidden="true" /> : null}
+              Suggest fixes
+            </button>
+            <span className="small muted">Suggest fixes asks the judge model for a draft. You see the cost and confirm first.</span>
+          </>
+        )}
       </div>
 
       {notice ? <div style={{ marginBottom: '1rem' }}><Banner kind={notice.kind} role={notice.kind === 'danger' ? 'alert' : 'status'}>{notice.text}</Banner></div> : null}
@@ -248,7 +257,7 @@ export function FindingsPage({ initial = {}, onFilters }: { initial?: FindingsSu
           <p className="small muted">Showing {filtersText(data.filters)}. {data.totals.failed} of {plural(data.totals.labelled, 'labelled reply', 'labelled replies')} failed.</p>
           {data.unreviewedJudgeFailures > 0 ? (
             <Banner kind="info" role="status">
-              {plural(data.unreviewedJudgeFailures, 'failure')} found by the judge {data.unreviewedJudgeFailures === 1 ? 'has' : 'have'} not been reviewed by a person yet, so {data.unreviewedJudgeFailures === 1 ? 'it is' : 'they are'} left out. This report covers verified findings only. <a href={href('/classify')}>Review them in Classify</a>.
+              {plural(data.unreviewedJudgeFailures, 'failure')} found by the judge {data.unreviewedJudgeFailures === 1 ? 'has' : 'have'} not been reviewed by a person yet, so {data.unreviewedJudgeFailures === 1 ? 'it is' : 'they are'} left out. This report covers verified findings only.{readOnly ? null : <> <a href={href('/classify')}>Review them in Classify</a>.</>}
             </Banner>
           ) : null}
           {data.notFromSavedRun > 0 ? (

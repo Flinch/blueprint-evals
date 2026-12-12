@@ -1,37 +1,28 @@
 import type {
-  AnchorFromLabelRequest, AnchorFromLabelResponse, ApiErrorBody, CalibratePreviewResponse, CalibrateRequest, CalibrateStartRequest, CalibrateStartResponse, CalibrationResponse, ErrorCode,
+  AnchorFromLabelRequest, AnchorFromLabelResponse, ApiErrorBody, CalibratePreviewResponse, CalibrateRequest, CalibrateStartRequest, CalibrateStartResponse, CalibrationResponse,
   FindingsResponse, FindingsSummaryPreviewResponse, FindingsSummaryRequest, FindingsSummaryResponse, FindingsSummaryStartRequest, HealthResponse, LabelRequest, LabelResponse, LabelsResponse, LabelSuggestionsResponse, OverviewResponse, QueueResponse, RevealResponse, ReviseRequest, RubricsResponse,
   RubricUpdateRequest, RubricUpdateResponse, RunCancelResponse, RunPreviewResponse, RunRequest, RunResponse, RunsResponse, RunStartRequest, RunStartResponse, RunStatusResponse,
   ScenariosResponse, SuiteResponse, SuitesResponse,
 } from '../../../src/ui/api-types'
+import { isStaticDemo } from '../lib/demo'
+import { ApiFailure } from './failure'
+import { staticRequest, staticText } from './static-client'
 
 // A thin typed wrapper over fetch. Relative URLs only, so Host and Origin are
 // always the server's own. The access token lives in an HttpOnly cookie that
 // the browser sends by itself: this code never sees it and never stores it.
+//
+// In the read-only demo build there is no server: GETs read the saved snapshot
+// and anything else is refused (./static-client.ts).
 
-export type ClientErrorCode = ErrorCode | 'network' | 'bad_response'
-
-export class ApiFailure extends Error {
-  constructor(
-    readonly status: number,
-    readonly code: ClientErrorCode,
-    message: string,
-    readonly details?: unknown,
-  ) {
-    super(message)
-    this.name = 'ApiFailure'
-  }
-}
-
-export function isApiFailure(e: unknown): e is ApiFailure {
-  return e instanceof ApiFailure
-}
+export { ApiFailure, isApiFailure, type ClientErrorCode } from './failure'
 
 function isErrorBody(x: unknown): x is ApiErrorBody {
   return typeof x === 'object' && x !== null && typeof (x as ApiErrorBody).error === 'object' && (x as ApiErrorBody).error !== null
 }
 
 async function request<T>(method: 'GET' | 'POST' | 'PUT', path: string, body?: unknown, signal?: AbortSignal): Promise<T> {
+  if (isStaticDemo()) return staticRequest<T>(method, path)
   let res: Response
   try {
     res = await fetch(path, {
@@ -65,6 +56,7 @@ async function request<T>(method: 'GET' | 'POST' | 'PUT', path: string, body?: u
 
 /** A GET whose success body is text (the findings Markdown). A failure is still ApiErrorBody. */
 async function requestText(path: string): Promise<string> {
+  if (isStaticDemo()) return staticText(path)
   let res: Response
   try {
     res = await fetch(path, { method: 'GET', credentials: 'same-origin', headers: { accept: 'text/markdown, application/json' } })

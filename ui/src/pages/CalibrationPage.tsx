@@ -5,6 +5,7 @@ import { useAsync } from '../api/useAsync'
 import { IntervalBar } from '../components/charts'
 import { PreviewPanel, scopeSentence } from '../components/PreviewPanel'
 import { Banner, ConfirmDialog, Disclosure, EmptyState, ErrorState, Loading, PageHead, StatusBadge, Warnings } from '../components/ui'
+import { isStaticDemo } from '../lib/demo'
 import { fullDate, percent, plural, tokens, usd } from '../lib/format'
 import { criterionHref, runHref } from '../lib/router'
 import { TurnView } from './RunDetailPage'
@@ -221,7 +222,7 @@ export function CalibrationReportView({ record }: { record: CalibrationRecord })
                   <span className="small">Expert <StatusBadge status={d.expert} /></span>
                   <span className="small">Judge <StatusBadge status={d.judge} /></span>
                   {d.expert === 'fail' && d.judge === 'pass' ? <span className="badge badge-critical">Judge passed a failure</span> : null}
-                  <a className="small" href={criterionHref(d.criterion, record.rubricId)} style={{ marginLeft: 'auto' }}>View or edit this criterion</a>
+                  <a className="small" href={criterionHref(d.criterion, record.rubricId)} style={{ marginLeft: 'auto' }}>{isStaticDemo() ? 'View this criterion' : 'View or edit this criterion'}</a>
                 </div>
                 <div className="compare">
                   <div className="crit-box"><h4>Expert critique</h4>{d.expertCritique}</div>
@@ -331,11 +332,21 @@ export function CalibrationPage() {
   const shown = fresh ?? latest.data?.latest ?? null
   const pv = preview?.response
   const contaminated = pv?.contamination != null
+  // The read-only demo shows the saved report. Measuring again calls the judge model.
+  const readOnly = isStaticDemo()
 
   return (
     <>
-      <PageHead title="Calibration" sub="Measure the judge against your labels. The true negative rate leads, because a judge that passes a bad agent is the dangerous error." />
+      <PageHead
+        title="Calibration"
+        sub={
+          readOnly
+            ? 'How far to trust the judge: its verdicts measured against an expert\'s labels on the same replies. The true negative rate leads, because a judge that passes a bad agent is the dangerous error.'
+            : 'Measure the judge against your labels. The true negative rate leads, because a judge that passes a bad agent is the dangerous error.'
+        }
+      />
 
+      {readOnly ? null : (
       <div className="card stack">
         <h2 className="section-title">Measure a judge</h2>
         {rubrics.loading && !rubrics.data ? <Loading label="Loading rubrics" /> : null}
@@ -406,6 +417,7 @@ export function CalibrationPage() {
           </>
         ) : null}
       </div>
+      )}
 
       {confirming && pv ? (
         <ConfirmDialog
@@ -444,7 +456,7 @@ export function CalibrationPage() {
       {latest.loading && !shown ? <Loading label="Loading the latest calibration" /> : null}
       {latest.error && !shown ? <ErrorState error={latest.error} onRetry={latest.reload} title="Could not load the latest calibration" /> : null}
       {!latest.loading && !shown && !latest.error ? (
-        <div className="card"><EmptyState title="No calibration yet">Preview and start one above. The report appears here and is saved with your runs.</EmptyState></div>
+        <div className="card"><EmptyState title="No calibration yet">{readOnly ? 'This demo snapshot has no saved calibration.' : 'Preview and start one above. The report appears here and is saved with your runs.'}</EmptyState></div>
       ) : null}
       {shown ? <CalibrationReportView record={shown} /> : null}
     </>

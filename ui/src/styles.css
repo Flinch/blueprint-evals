@@ -462,3 +462,11 @@ a.run-row:hover, .run-row:hover { background: var(--card2); }
 
 /* A criterion or example a link pointed at (#/scenarios?tab=rubrics&rubric=...&criterion=...). */
 .highlight { outline: 2px solid var(--accent-border); outline-offset: 2px; background: var(--accent-tint); }
+
+/* The read-only demo's Start here panel on the Overview. */
+.start-here { border-top: 3px solid var(--accent); margin-bottom: 1.5rem; }
+.start-here-list { list-style: none; margin: 0.9rem 0 0; padding: 0; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 1rem; }
+@media (max-width: 900px) { .start-here-list { grid-template-columns: minmax(0, 1fr); } }
+.start-here-list li { border: 1px solid var(--border); background: var(--card2); padding: 0.9rem 1rem; min-width: 0; }
+.start-here-list a { font-weight: 600; }
+.start-here-list p { margin: 0.4rem 0 0; font-size: 0.86rem; color: var(--light); }

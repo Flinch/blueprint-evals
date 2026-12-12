@@ -5,6 +5,7 @@ import { useAsync } from '../api/useAsync'
 import { ToolCallView, TurnView } from './RunDetailPage'
 import { Banner, CriticalMarker, EmptyState, ErrorState, Loading, PageHead, Tabs, VerdictBadge, Warnings } from '../components/ui'
 import { SplitBadge, WorkedExampleAction } from '../components/WorkedExample'
+import { isStaticDemo } from '../lib/demo'
 import { percent, plural, shortDate } from '../lib/format'
 import { criterionHref, runHref } from '../lib/router'
 import { readStored, writeStored } from '../lib/storage'
@@ -1276,6 +1277,9 @@ export function LabelConversation({ runId }: { runId: string }) {
 }
 
 export function LabelsView() {
+  // The read-only demo lists the labels and their conversations. Changing a
+  // label, revealing the judge and adding a worked example all need the server.
+  const readOnly = isStaticDemo()
   const labels = useAsync(() => api.labels(), [])
   const [verdict, setVerdict] = useState('')
   const [sampled, setSampled] = useState('')
@@ -1430,11 +1434,11 @@ export function LabelsView() {
                                   </div>
                                 ) : null}
                                 {l.group ? <div className="small muted">Group: <span className="mono">{l.group}</span></div> : null}
-                                <WorkedExampleAction key={l.id} label={l} itemId={itemId} meta={meta[itemId]} onAdded={labels.reload} />
-                                {revising === itemId ? (
+                                {readOnly ? null : <WorkedExampleAction key={l.id} label={l} itemId={itemId} meta={meta[itemId]} onAdded={labels.reload} />}
+                                {readOnly ? null : revising === itemId ? (
                                   <ReviseForm itemId={itemId} criterion={l.criterion} current={l} idPrefix="revise-list" onSaved={() => onRevised(itemId)} onCancel={() => setRevising(null)} />
                                 ) : null}
-                                {rv === undefined ? (
+                                {readOnly ? null : rv === undefined ? (
                                   <div className="row">
                                     <button type="button" className="btn btn-ghost btn-sm" onClick={() => doReveal(itemId)}>Reveal what the judge said</button>
                                     {revising === itemId ? null : <button type="button" className="btn btn-ghost btn-sm" onClick={() => setRevising(itemId)}>Change label</button>}
@@ -1473,6 +1477,17 @@ export function ClassifyPage({
   criterion?: string
   onCriterionLink?(criterion: string | null): void
 }) {
+  if (isStaticDemo()) {
+    return (
+      <>
+        <PageHead
+          title="Labels"
+          sub="An expert labelled these replies pass or fail, with a critique, before seeing what the judge said. The judge is measured against them on the Calibration page."
+        />
+        <LabelsView />
+      </>
+    )
+  }
   return (
     <>
       <PageHead
