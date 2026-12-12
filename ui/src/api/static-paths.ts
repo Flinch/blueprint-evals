@@ -81,6 +81,8 @@ export function snapshotFile(apiPath: string): string | null {
       return 'labels.json'
     case '/api/calibration':
       return 'calibration.json'
+    case '/api/calibration/actions':
+      return 'calibration-actions.json'
     case '/api/findings':
       return `findings/${findingsName({ rubric: query.get('rubric'), criterion: query.get('criterion') })}.json`
     case '/api/findings.md':

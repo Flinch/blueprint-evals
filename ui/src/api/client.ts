@@ -1,5 +1,6 @@
 import type {
-  AnchorFromLabelRequest, AnchorFromLabelResponse, ApiErrorBody, CalibratePreviewResponse, CalibrateRequest, CalibrateStartRequest, CalibrateStartResponse, CalibrationResponse,
+  AnchorFromLabelRequest, AnchorFromLabelResponse, ApiErrorBody, CalibratePreviewResponse, CalibrateRequest, CalibrateStartRequest, CalibrateStartResponse, CalibrationActionRequest,
+  CalibrationActionResponse, CalibrationActionsResponse, CalibrationResponse,
   FindingsResponse, FindingsSummaryPreviewResponse, FindingsSummaryRequest, FindingsSummaryResponse, FindingsSummaryStartRequest, HealthResponse, LabelRequest, LabelResponse, LabelsResponse, LabelSuggestionsResponse, OverviewResponse, QueueResponse, RevealResponse, ReviseRequest, RubricsResponse,
   RubricUpdateRequest, RubricUpdateResponse, RunCancelResponse, RunPreviewResponse, RunRequest, RunResponse, RunsResponse, RunStartRequest, RunStartResponse, RunStatusResponse,
   ScenariosResponse, SuiteResponse, SuitesResponse,
@@ -121,6 +122,8 @@ export const api = {
   calibratePreview: (body: CalibrateRequest) => post<CalibratePreviewResponse>('/api/calibrate/preview', body),
   calibrateStart: (body: CalibrateStartRequest) => post<CalibrateStartResponse>('/api/calibrate/start', body),
   calibration: () => get<CalibrationResponse>('/api/calibration'),
+  calibrationActions: () => get<CalibrationActionsResponse>('/api/calibration/actions'),
+  postCalibrationAction: (body: CalibrationActionRequest) => post<CalibrationActionResponse>('/api/calibration/actions', body),
   anchorFromLabel: (rubricId: string, body: AnchorFromLabelRequest) => post<AnchorFromLabelResponse>(`/api/rubrics/${encodeURIComponent(rubricId)}/anchors/from-label`, body),
   findings: (q: FindingsSummaryRequest = {}) => get<FindingsResponse>(`/api/findings${qs({ ...q })}`),
   findingsMarkdown: (q: FindingsSummaryRequest = {}) => requestText(`/api/findings.md${qs({ ...q })}`),

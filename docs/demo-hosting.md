@@ -1,6 +1,6 @@
 # Hosting the read-only demo
 
-The read-only demo is the web UI over a saved snapshot of real runs: the health-bot example, a synthetic assistant for Maple Family Clinic. It is a folder of static files with no server behind it. Visitors can read every run, label, finding and the calibration report. Running scenarios, labelling, editing rubrics, starting a calibration and the AI draft of fixes are hidden, and nothing in it can call a model.
+The read-only demo is the web UI over a saved snapshot of real runs: the health-bot example, a synthetic assistant for Maple Family Clinic. It is a folder of static files with no server behind it. Visitors can read every run, label, finding and the calibration report, with what was done about each disagreement. Running scenarios, labelling, editing rubrics, starting a calibration and the AI draft of fixes are hidden, and nothing in it can call a model.
 
 Every patient and person in the health-bot data is made up.
 

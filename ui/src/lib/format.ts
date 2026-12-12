@@ -51,6 +51,15 @@ export function shortDate(iso: string | null | undefined): string {
   return Number.isNaN(d.getTime()) ? iso : dateFmt.format(d)
 }
 
+const dayFmt = new Intl.DateTimeFormat('en-US', { dateStyle: 'medium' })
+
+/** The day only, such as "Nov 12, 2026". */
+export function day(iso: string | null | undefined): string {
+  if (!iso) return 'n/a'
+  const d = new Date(iso)
+  return Number.isNaN(d.getTime()) ? iso : dayFmt.format(d)
+}
+
 export function fullDate(iso: string | null | undefined): string {
   if (!iso) return 'n/a'
   const d = new Date(iso)

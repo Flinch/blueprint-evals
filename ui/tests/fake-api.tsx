@@ -140,6 +140,7 @@ export function baseRoutes(over: Routes = {}): Routes {
     'GET /api/labels': { body: { file: '/work/demo/.evals/labels.jsonl', labels: [], history: {}, meta: {}, stats: labelStatsFixture() } },
     'GET /api/labels/suggestions': { body: { suggestions: [], fromOtherLabelers: false } },
     'GET /api/calibration': { body: { latest: calibrationRecord() } },
+    'GET /api/calibration/actions': { body: { actions: [], latestCalibrationId: '20261112T120000Z-cal', items: {} } },
     ...over,
   }
 }

@@ -509,6 +509,8 @@ export async function exportStaticDemo(o: ExportOptions): Promise<ExportResult> 
     const rubrics = (await json<RubricsResponse>('/api/rubrics'))!
     const labels = (await json<LabelsResponse>('/api/labels'))!
     const calibration = (await json<CalibrationResponse>('/api/calibration'))!
+    // What was done about each disagreement, so the demo can show the Actioned list. Read-only like the rest.
+    await json('/api/calibration/actions')
     const findings = (await json<FindingsResponse>('/api/findings'))!
 
     const variants = findingsVariants(rubrics, labels, findings)

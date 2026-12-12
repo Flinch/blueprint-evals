@@ -210,7 +210,7 @@ describe('exportStaticDemo', () => {
     const result = await exportStaticDemo(options)
     const data = join(options.out, 'data')
 
-    for (const f of ['health.json', 'overview.json', 'suites.json', 'runs.json', 'scenarios.json', 'rubrics.json', 'labels.json', 'calibration.json', 'findings/all.json', 'findings/all.md', 'demo-tour.json']) {
+    for (const f of ['health.json', 'overview.json', 'suites.json', 'runs.json', 'scenarios.json', 'rubrics.json', 'labels.json', 'calibration.json', 'calibration-actions.json', 'findings/all.json', 'findings/all.md', 'demo-tour.json']) {
       expect(existsSync(join(data, f)), f).toBe(true)
     }
     for (const r of seeded.runs) expect(existsSync(join(data, 'runs', `${r.trace.runId}.json`)), r.trace.runId).toBe(true)

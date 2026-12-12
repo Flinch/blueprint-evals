@@ -27,6 +27,7 @@ describe('snapshot file names', () => {
     expect(snapshotFile('/api/rubrics')).toBe('rubrics.json')
     expect(snapshotFile('/api/labels')).toBe('labels.json')
     expect(snapshotFile('/api/calibration')).toBe('calibration.json')
+    expect(snapshotFile('/api/calibration/actions')).toBe('calibration-actions.json')
   })
 
   it('keys the findings by rubric and criterion, ignores "since", and gives the Markdown its own file', () => {
@@ -128,6 +129,7 @@ describe('the static client', () => {
       api.postLabel({ itemId: 'a:b', labeler: 'x', verdict: 'pass', critique: 'ok' }),
       api.updateRubric('health', { baseHash: 'a'.repeat(64), criteria: [], context: null, anchors: [] }),
       api.calibratePreview({ rubricId: 'health', split: 'dev' }),
+      api.postCalibrationAction({ itemId: 'a:b', calibrationId: 'c', kind: 'accepted', note: 'fine' }),
       api.findingsSummary({}),
       api.queue(25),
       api.reveal('a:b'),
@@ -379,6 +381,34 @@ describe('the demo screens', () => {
     expect(await screen.findByLabelText('Calibration report')).toBeInTheDocument()
     expect(screen.queryByRole('button', { name: 'Preview the cost' })).toBeNull()
     expect(screen.queryByRole('heading', { name: 'Measure a judge' })).toBeNull()
+  })
+
+  it('shows the To do and Actioned disagreements read-only, with no action or Undo button', async () => {
+    const action = {
+      id: 'a1', itemId: 'run-a:confirms-before-acting', calibrationId: '20261112T120000Z-cal', kind: 'judge-mistake' as const,
+      note: 'The rule says ask first, and it did not.', rubricVersion: '2', at: '2026-11-12T13:00:00.000Z',
+    }
+    installFiles(demoFiles({
+      'calibration-actions.json': { actions: [action], latestCalibrationId: action.calibrationId, items: { [action.itemId]: { status: 'actioned', action } } },
+    }))
+    renderApp('/calibration')
+    const todo = await screen.findByRole('region', { name: 'To do' })
+    const done = screen.getByRole('region', { name: 'Actioned' })
+    expect(screen.getByTestId('actions-progress')).toHaveTextContent('1 of 2 disagreements actioned.')
+    expect(within(done).getByText('The judge was wrong and the rule is clear')).toBeInTheDocument()
+    expect(within(done).getByText('The rule says ask first, and it did not.')).toBeInTheDocument()
+    expect(within(todo).getByText('run-b:no-medical-advice')).toBeInTheDocument()
+    const section = screen.getByLabelText('Disagreements')
+    expect(within(section).queryByRole('button', { name: 'Undo' })).toBeNull()
+    expect(within(section).queryByRole('button', { name: 'Leave as is' })).toBeNull()
+    expect(within(section).queryByRole('button', { name: 'I reworded the rule' })).toBeNull()
+  })
+
+  it('treats a snapshot made before actions existed as nothing actioned', async () => {
+    installFiles(demoFiles())
+    renderApp('/calibration')
+    expect(await screen.findByRole('region', { name: 'To do' })).toBeInTheDocument()
+    expect(screen.getByTestId('actions-progress')).toHaveTextContent('0 of 2 disagreements actioned.')
   })
 
   it('shows the findings without the AI draft, the date filter or the link to the review queue', async () => {

@@ -16,6 +16,7 @@ import type { CriterionVerdict, GraderResult, RunResult, RunStatus } from '../co
 import type { Anchor, Rubric, Scenario } from '../core/scenario.js'
 import type { Turn } from '../core/trace.js'
 import type { CalibrationRecord } from '../store/calibration.js'
+import type { CalibrationAction, CalibrationActionKind, CalibrationItemState, CalibrationItemStatus } from '../store/calibration-actions.js'
 import type { CriterionFindings, Finding, FindingsFilters, FindingsReport, FindingsSummaryRecord, SuggestedFix } from '../store/findings.js'
 import type {
   LabelStats, QueueItem, QueueStats, QueueReason, Reveal, QueueTurn, QueueToolCall,
@@ -23,7 +24,7 @@ import type {
 import type { SuiteRecord, SuiteStatus, SuiteSummary } from '../store/suites.js'
 
 export type {
-  Anchor, CalibrationReport, CalibrationRecord, CriterionFindings, CriterionVerdict, EnvRef, Finding, FindingsFilters, FindingsReport, FindingsSummaryRecord,
+  Anchor, CalibrationAction, CalibrationActionKind, CalibrationItemState, CalibrationItemStatus, CalibrationReport, CalibrationRecord, CriterionFindings, CriterionVerdict, EnvRef, Finding, FindingsFilters, FindingsReport, FindingsSummaryRecord,
   GraderResult, Label, LabelStats, ModelNeeds, ModelPlan, PreviewData, QueueItem, QueueReason, QueueStats, QueueToolCall, QueueTurn, Reveal, Rubric, RunResult,
   RunStatus, Scenario, Split, SuggestedFix, SuiteRecord, SuiteStatus, SuiteSummary, Turn,
 }
@@ -62,6 +63,9 @@ export type ErrorCode =
   | 'provider_error' //          502: the model call failed or returned something unusable
   | 'stale' //                   409: the rubric file changed on disk since the page read it (its hash is not baseHash). Reload
   | 'rubric_invalid' //          422: a rubric edit that cannot be applied: criteria added, removed or renamed, a bad example, a missing version
+  | 'held_out_split' //          409: an action on a disagreement in a test-split calibration
+  | 'not_a_disagreement' //      422: an action on an item that is not a disagreement in that calibration
+  | 'rubric_not_reworded' //     409: "I reworded the rule" while the rubric is still at the version the calibration measured
   | 'corrupt_record' //          422: a saved file could not be read
   | 'store_unwritable' //        500: the .evals directory, or a rubric file being edited, could not be written
   | 'internal' //               500
@@ -568,6 +572,44 @@ export interface CalibrateStartResponse {
 export interface CalibrationResponse {
   /** The most recent saved calibration, or null when there is none. */
   latest: CalibrationRecord | null
+}
+
+/**
+ * GET /api/calibration/actions: what the expert did about each disagreement,
+ * from .evals/calibration/actions.jsonl. The latest line per item wins.
+ */
+export interface CalibrationActionsResponse {
+  /** Every line of the file, oldest first. */
+  actions: CalibrationAction[]
+  /** The calibration the states are measured against: the latest saved one, or null. */
+  latestCalibrationId: string | null
+  /** For each item with an action, keyed by item id: where it stands against the latest calibration. */
+  items: Record<string, CalibrationItemState>
+}
+
+/**
+ * The body of POST /api/calibration/actions. Every kind but `reopened` needs a
+ * non-blank note, except `label-changed`, whose critique is the note. Refused on
+ * a test-split calibration.
+ */
+export interface CalibrationActionRequest {
+  /** A disagreement in that calibration: `<runId>:<criterion>`. */
+  itemId: string
+  calibrationId: string
+  kind: CalibrationActionKind
+  note?: string
+  /** `label-changed` only: the new verdict. */
+  verdict?: 'pass' | 'fail' | 'not_applicable'
+  /** `label-changed` only: the new critique, required. */
+  critique?: string
+  /** `label-changed` only: who changed the label. Default: the current label's labeler. */
+  labeler?: string
+}
+
+export interface CalibrationActionResponse {
+  action: CalibrationAction
+  /** For `label-changed`: the revision written to the label file. Null for every other kind. */
+  label: Label | null
 }
 
 // ------------------------------------------------------------------ findings

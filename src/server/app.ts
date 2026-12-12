@@ -26,10 +26,11 @@ import {
   appendLabel, buildFindings, buildQueue, CorruptRecordError, createSuiteWriter, critiqueSuggestions, DuplicateLabelError, findingsFileName, findingsMarkdown,
   findQueueItem, findRun, InvalidIdError, labelStats, LabelValidationError, latestCalibration, listFindingsSummaries, listLabels, listSuites, readSuite,
   readSuites, revealItem, sameFilters, saveCalibration, saveFindingsSummary, storePaths,
+  appendCalibrationAction, CALIBRATION_ACTION_KINDS, calibrationItemStates, listCalibrationActions, readCalibration,
   type FindingsFilters, type FindingsReport, type QueueOptions, type RubricLookup, type SuiteWriter,
 } from '../store/index.js'
 import type {
-  ActiveJob, AnchorFromLabelResponse, ApiErrorBody, CalibratePreviewResponse, CalibrateStartResponse, CalibrationResponse, ErrorCode, FindingsResponse,
+  ActiveJob, AnchorFromLabelResponse, ApiErrorBody, CalibratePreviewResponse, CalibrateStartResponse, CalibrationActionResponse, CalibrationActionsResponse, CalibrationResponse, ErrorCode, FindingsResponse,
   FindingsSummaryPreviewResponse, FindingsSummaryResponse, HealthResponse, LabelMeta, LabelResponse, LabelImpact, LabelsResponse, LabelSuggestionsResponse, OverviewResponse, QueueResponse, RevealResponse, RubricItem, RubricsResponse, RubricUpdateResponse, RunCancelResponse,
   RunPreviewResponse, RunResponse, RunsResponse, RunStartResponse, RunStatusResponse, ScenariosResponse, SuiteResponse, SuitesResponse,
 } from '../ui/api-types.js'
@@ -110,6 +111,8 @@ export const API_ROUTES = [
   'POST /api/calibrate/preview',
   'POST /api/calibrate/start',
   'GET /api/calibration',
+  'GET /api/calibration/actions',
+  'POST /api/calibration/actions',
   'GET /api/findings',
   'GET /api/findings.md',
   'POST /api/findings/summary/preview',
@@ -148,6 +151,21 @@ const labelAnswerShape = {
 }
 const LabelRequestSchema = z.strictObject({ itemId: z.string().min(1).max(300), ...labelAnswerShape })
 const ReviseRequestSchema = z.strictObject(labelAnswerShape)
+
+// The shape only. Which fields a kind needs is checked in the handler, so the message can say why.
+const CalibrationActionRequestSchema = z.strictObject({
+  itemId: z.string().min(1).max(300),
+  calibrationId: z.string().min(1).max(200),
+  kind: z.enum(CALIBRATION_ACTION_KINDS),
+  note: z.string().max(20_000).optional(),
+  verdict: labelAnswerShape.verdict.optional(),
+  critique: z.string().max(20_000).optional(),
+  labeler: labelAnswerShape.labeler.optional(),
+})
+
+/** Said when anything is asked of a test-split calibration. */
+export const HELD_OUT_MESSAGE =
+  'This is the held-out test split. Changing labels or the rubric after seeing test disagreements makes the final measurement optimistic. Read them, and act on the dev split.'
 
 // The shape only. What the values mean (the criteria match the file, each example
 // is valid) is checked against the file, and a failure there is a 422.
@@ -943,31 +961,8 @@ export async function startUiServer(options: UiServerOptions): Promise<UiServer>
     // A change after the first label is a new line that replaces the current one. The blind label stays in the file.
     'POST /api/labels/:id/revise': async ({ req, params }) => {
       const request = parseBody(ReviseRequestSchema, await readJson(req, maxBody))
-      const itemId = params.id!
-      const found = labelForItem(itemId)
-      if (!found) throw new ApiError(404, 'not_labelled', `Item "${itemId}" has no label to change. Label it first.`)
-      const { current, history } = found
-      if (request.verdict === current.verdict && request.critique === current.critique.trim()) {
-        throw new ApiError(422, 'no_change', 'The verdict and critique are the same as the current label, so nothing was saved.')
-      }
-      // Everything but the answer, the author and the time is copied, so the split and the random quota stay as they were.
-      const { verdict: _v, critique: _c, labeler: _l, at: _at, replaces: _r, id: _id, ...fixed } = current
-      try {
-        const label = appendLabel(labelsFile, {
-          ...fixed,
-          id: revisionId(itemId, history.length),
-          verdict: request.verdict,
-          critique: request.critique,
-          labeler: request.labeler,
-          replaces: current.id,
-        })
-        const body: LabelResponse = { label }
-        return { status: 201, body }
-      } catch (e) {
-        if (e instanceof DuplicateLabelError) throw new ApiError(409, 'duplicate_label', e.message)
-        if (e instanceof LabelValidationError) throw new ApiError(400, 'bad_request', e.message)
-        throw e
-      }
+      const body: LabelResponse = { label: reviseLabel(params.id!, request) }
+      return { status: 201, body }
     },
 
     'POST /api/calibrate/preview': async ({ req }) => {
@@ -1031,6 +1026,71 @@ export async function startUiServer(options: UiServerOptions): Promise<UiServer>
     'GET /api/calibration': () => {
       const body: CalibrationResponse = { latest: latestCalibration(paths.calibration) }
       return { body }
+    },
+
+    'GET /api/calibration/actions': () => {
+      const actions = readActions()
+      const latest = latestCalibration(paths.calibration)
+      const body: CalibrationActionsResponse = { actions, latestCalibrationId: latest?.calibrationId ?? null, items: calibrationItemStates(actions, latest) }
+      return { body }
+    },
+
+    // One line in actions.jsonl. "label-changed" first revises the label through the revise path, and writes nothing if that refuses.
+    'POST /api/calibration/actions': async ({ req }) => {
+      const request = parseBody(CalibrationActionRequestSchema, await readJson(req, maxBody))
+      const record = readCalibration(paths.calibration, request.calibrationId)
+      if (!record) throw new ApiError(404, 'not_found', `No calibration "${request.calibrationId}".`)
+      // Everything is refused on test, undo included: nothing there can have been actioned.
+      if (record.split === 'test' || record.report.split === 'test') throw new ApiError(409, 'held_out_split', HELD_OUT_MESSAGE)
+      const disagreement = record.report.disagreements.find(d => d.id === request.itemId)
+      if (!disagreement) {
+        throw new ApiError(422, 'not_a_disagreement', `Item "${request.itemId}" is not a disagreement in calibration "${record.calibrationId}", so there is nothing to act on.`)
+      }
+      const note = request.note?.trim() ?? ''
+      const critique = request.critique?.trim() ?? ''
+      if (request.kind === 'label-changed') {
+        if (request.verdict === undefined) throw new ApiError(400, 'bad_request', 'Changing the label needs a verdict: pass, fail or not_applicable.')
+        if (critique === '') throw new ApiError(400, 'bad_request', 'Changing the label needs a critique. Name the turn or the rule sentence that makes the judge right.')
+      } else if (request.kind !== 'reopened' && note === '') {
+        throw new ApiError(400, 'bad_request', 'A note is required. Say what you did about this disagreement.')
+      }
+
+      const rubricVersion = rubricVersionOnDisk(record.rubricId)
+      if (request.kind === 'rubric-reworded') {
+        if (rubricVersion === null) {
+          throw new ApiError(404, 'not_found', `Rubric "${record.rubricId}" is not on disk (or more than one file defines it), so the new version cannot be checked.`)
+        }
+        if (rubricVersion === record.rubricVersion) {
+          throw new ApiError(
+            409,
+            'rubric_not_reworded',
+            `The rubric is still at version ${rubricVersion}, the version this calibration measured. Save your rewording and raise the version first.`,
+          )
+        }
+      }
+
+      // Synchronous from here to the append, so two requests cannot interleave a revision and its action.
+      let label: Label | null = null
+      if (request.kind === 'label-changed') {
+        const current = labelForItem(request.itemId)
+        label = reviseLabel(request.itemId, { labeler: request.labeler ?? current?.current.labeler ?? 'expert', verdict: request.verdict!, critique })
+      }
+      let action
+      try {
+        action = appendCalibrationAction(paths.calibrationActions, {
+          itemId: request.itemId,
+          calibrationId: record.calibrationId,
+          kind: request.kind,
+          note: request.kind === 'label-changed' ? critique : note,
+          rubricVersion,
+          ...(label ? { labelId: label.id } : {}),
+        })
+      } catch (e) {
+        const saved = label ? ` The label change was saved as "${label.id}".` : ''
+        throw new ApiError(500, 'store_unwritable', `Cannot write ${shownPath(paths.calibrationActions)}: ${message(e)}.${saved}`)
+      }
+      const body: CalibrationActionResponse = { action, label }
+      return { status: 201, body }
     },
 
     'GET /api/findings': ({ query }) => {
@@ -1173,6 +1233,46 @@ export async function startUiServer(options: UiServerOptions): Promise<UiServer>
       timeoutMs: config.timeouts.judgeMs,
     }
     return { config, rubric: found.rubric, labels, plan, selection, fingerprint, runLookup }
+  }
+
+  /**
+   * Appends a revision of an item's current label. The one path for a changed
+   * label: POST /api/labels/:id/revise and a "label-changed" calibration action
+   * both come here. Throws ApiError, having written nothing, when it refuses.
+   */
+  function reviseLabel(itemId: string, request: z.infer<typeof ReviseRequestSchema>): Label {
+    const found = labelForItem(itemId)
+    if (!found) throw new ApiError(404, 'not_labelled', `Item "${itemId}" has no label to change. Label it first.`)
+    const { current, history } = found
+    if (request.verdict === current.verdict && request.critique === current.critique.trim()) {
+      throw new ApiError(422, 'no_change', 'The verdict and critique are the same as the current label, so nothing was saved.')
+    }
+    // Everything but the answer, the author and the time is copied, so the split and the random quota stay as they were.
+    const { verdict: _v, critique: _c, labeler: _l, at: _at, replaces: _r, id: _id, ...fixed } = current
+    try {
+      return appendLabel(labelsFile, {
+        ...fixed,
+        id: revisionId(itemId, history.length),
+        verdict: request.verdict,
+        critique: request.critique,
+        labeler: request.labeler,
+        replaces: current.id,
+      })
+    } catch (e) {
+      if (e instanceof DuplicateLabelError) throw new ApiError(409, 'duplicate_label', e.message)
+      if (e instanceof LabelValidationError) throw new ApiError(400, 'bad_request', e.message)
+      throw e
+    }
+  }
+
+  /** The version of a rubric as the catalog reads it from disk now. Null when no file, or more than one, defines that id. */
+  function rubricVersionOnDisk(rubricId: string): string | null {
+    const found = catalog()?.rubrics.filter(r => r.rubric.id === rubricId) ?? []
+    return found.length === 1 ? found[0]!.rubric.version : null
+  }
+
+  function readActions() {
+    return listCalibrationActions(paths.calibrationActions)
   }
 
   function loadLabelsIfPresent() {

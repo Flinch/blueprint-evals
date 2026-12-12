@@ -171,10 +171,11 @@ describe('server security', () => {
     })
   })
 
-  // The other calls that write: one adds a worked example to a rubric file, the others call a model and save a draft.
+  // The other calls that write: one adds a worked example to a rubric file, one records a calibration action
+  // (and may change a label), the others call a model and save a draft.
   // As above, no request here gets as far as writing or calling a model.
-  describe('POST /api/rubrics/:id/anchors/from-label and the findings summary', () => {
-    const routes = ['/api/rubrics/scheduling/anchors/from-label', '/api/findings/summary/preview', '/api/findings/summary']
+  describe('POST /api/rubrics/:id/anchors/from-label, calibration actions and the findings summary', () => {
+    const routes = ['/api/rubrics/scheduling/anchors/from-label', '/api/calibration/actions', '/api/findings/summary/preview', '/api/findings/summary']
     const post = (path: string, headers: Record<string, string>, body = '{"nope":1}') =>
       raw(f.ui, path, { method: 'POST', headers: { 'content-type': 'application/json', ...headers }, body })
 
@@ -186,6 +187,7 @@ describe('server security', () => {
       }
       expect((await raw(f.ui, '/api/findings')).status).toBe(401)
       expect((await raw(f.ui, '/api/findings.md')).status).toBe(401)
+      expect((await raw(f.ui, '/api/calibration/actions')).status).toBe(401)
     })
 
     it('refuses another origin, a request the browser marks cross-site and a foreign Host', async () => {

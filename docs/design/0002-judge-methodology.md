@@ -467,6 +467,16 @@ be edited. The edit writes the rubric file, bumps its version and says how many
 labels were made against the old wording (see
 [0003](0003-ui-and-api.md#editing-a-rubric)).
 
+The Calibration page keeps track of the work. Each disagreement of a dev report
+is To do until the expert records what they did: reworded the rule (accepted
+only once the rubric's version is above the one measured), changed their label
+because the judge was right (a revision, so the blind label and the blind rates
+stay), called it a judge mistake, or left it as a fair difference. An item that
+still disagrees in the next calibration comes back to To do. Nothing is offered
+on the test split: acting on test disagreements would make the final
+measurement optimistic (see
+[0003](0003-ui-and-api.md#calibration-disagreements)).
+
 ### Worked examples from labels
 
 A clearer worked example is often the fix for a judge that misread the rubric.
