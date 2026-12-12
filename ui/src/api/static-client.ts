@@ -77,7 +77,7 @@ export async function staticText(apiPath: string): Promise<string> {
   return readFile(file)
 }
 
-/** The Start here pointers. Null when the snapshot has none, so the panel is left out. */
+/** The demo Overview's words and deep links. Null when the snapshot has none: the story then uses ids and leaves the links out. */
 export async function loadTour(): Promise<DemoTour | null> {
   try {
     return JSON.parse(await readFile(TOUR_FILE)) as DemoTour

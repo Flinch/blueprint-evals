@@ -2,7 +2,7 @@ import { api } from '../api/client'
 import { loadTour } from '../api/static-client'
 import { useAsync } from '../api/useAsync'
 import { OutcomeBar, TrendChart } from '../components/charts'
-import { StartHere } from '../components/StartHere'
+import { DemoStory } from '../components/DemoStory'
 import { Banner, Disclosure, EmptyState, ErrorState, Loading, PageHead, Tile, Warnings } from '../components/ui'
 import { count, percent, plural, score, shortDate, usd } from '../lib/format'
 import { isStaticDemo } from '../lib/demo'
@@ -19,13 +19,13 @@ export function OverviewPage() {
   const { health } = useHealth()
   const overview = useAsync(() => api.overview(100), [state.refreshTick])
   const o = overview.data
-  // Only the read-only demo has a tour. Without one the panel is left out.
-  const tour = useAsync(() => (isStaticDemo() ? loadTour() : Promise.resolve(null)), [])
+  // Only the read-only demo tells the story above the numbers. Its words come from the tour, and it still works without one.
+  const demo = isStaticDemo()
+  const tour = useAsync(() => (demo ? loadTour() : Promise.resolve(null)), [])
 
   return (
     <>
       <PageHead title="Overview" sub="How your agent is doing across saved runs. The goal-achieved rate comes first: it says whether the agent did what the scenario asked." />
-      {tour.data ? <StartHere tour={tour.data} /> : null}
       {overview.loading && !o ? <Loading label="Loading the overview" /> : null}
       {overview.error && !o ? <ErrorState error={overview.error} onRetry={overview.reload} title="Could not load the overview" /> : null}
 
@@ -41,6 +41,14 @@ export function OverviewPage() {
             </div>
           ) : (
             <>
+              {demo && !tour.loading ? (
+                <>
+                  <DemoStory overview={o} tour={tour.data} />
+                  <div className="section-header story-details">
+                    <h2 className="section-title">Detailed numbers</h2>
+                  </div>
+                </>
+              ) : null}
               <div className="stats-row" aria-label="Headline numbers">
                 <Tile
                   lead

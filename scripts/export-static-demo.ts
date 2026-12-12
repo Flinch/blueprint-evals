@@ -23,7 +23,7 @@ import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
 import { parseArgs } from 'node:util'
 import { startUiServer, type UiServer } from '../src/server/index.js'
 import type { FindingsResponse, LabelsResponse, CalibrationResponse, RubricsResponse, RunListItem, RunsResponse, SuitesResponse } from '../src/ui/api-types.js'
-import { DATA_DIR, snapshotFile, TOUR_FILE, type DemoTour, type FindingsKey } from '../ui/src/api/static-paths.js'
+import { DATA_DIR, snapshotFile, TOUR_FILE, type DemoBuild, type DemoTour, type FindingsKey } from '../ui/src/api/static-paths.js'
 
 export const REPO_ROOT = resolve(import.meta.dirname, '..')
 const MARKER = '.static-demo'
@@ -247,11 +247,26 @@ function walk(dir: string): string[] {
 export interface TourConfig {
   caughtRunId: string
   toolCheckRunId: string
+  /** The demo Overview's opening paragraphs. */
+  intro?: string[]
+  /** Who the simulated person plays, such as "patient". */
+  userRole?: string
+  /** An example scenario, finishing "For example, ...". */
+  exampleScenario?: string
+  /** An example code check, as a question. */
+  exampleCheck?: string
+  /** Each broken build's plain description and the criterion it should break, by build id. */
+  builds?: Record<string, DemoBuild>
+  /** Plain names of rubric criteria, by criterion id. */
+  rules?: Record<string, string>
 }
 
 export class TourError extends Error {
   override name = 'TourError'
 }
+
+const isObject = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v)
+const isText = (v: unknown): v is string => typeof v === 'string' && v.trim() !== ''
 
 export function readTourConfig(file: string): TourConfig {
   let raw: unknown
@@ -260,23 +275,56 @@ export function readTourConfig(file: string): TourConfig {
   } catch (e) {
     throw new TourError(`Cannot read the demo tour file ${file}: ${e instanceof Error ? e.message : String(e)}`)
   }
-  const r = raw as Partial<TourConfig> | null
-  if (!r || typeof r.caughtRunId !== 'string' || typeof r.toolCheckRunId !== 'string' || !r.caughtRunId || !r.toolCheckRunId) {
+  const r = isObject(raw) ? raw : null
+  if (!r || !isText(r.caughtRunId) || !isText(r.toolCheckRunId)) {
     throw new TourError(`${file} must be a JSON object with "caughtRunId" and "toolCheckRunId", each a run id from the Runs page.`)
   }
-  return { caughtRunId: r.caughtRunId, toolCheckRunId: r.toolCheckRunId }
+  const cfg: TourConfig = { caughtRunId: r.caughtRunId, toolCheckRunId: r.toolCheckRunId }
+  const bad = (field: string, want: string) => new TourError(`${file}: "${field}" must be ${want}.`)
+
+  if (r.intro !== undefined) {
+    if (!Array.isArray(r.intro) || r.intro.length === 0 || !r.intro.every(isText)) throw bad('intro', 'a list of paragraphs, each a non-empty string')
+    cfg.intro = r.intro
+  }
+  for (const key of ['userRole', 'exampleScenario', 'exampleCheck'] as const) {
+    const v = r[key]
+    if (v === undefined) continue
+    if (!isText(v)) throw bad(key, 'a non-empty string')
+    cfg[key] = v
+  }
+  if (r.builds !== undefined) {
+    if (!isObject(r.builds)) throw bad('builds', 'an object keyed by build id, such as {"no-confirm": {"description": "...", "breaks": "confirms-before-acting"}}')
+    const builds: Record<string, DemoBuild> = {}
+    for (const [id, b] of Object.entries(r.builds)) {
+      if (!isObject(b)) throw bad(`builds.${id}`, 'an object with "description" and "breaks"')
+      const extra = Object.keys(b).filter(k => k !== 'description' && k !== 'breaks')
+      if (extra.length > 0) throw bad(`builds.${id}`, `an object with only "description" and "breaks" (it also has ${extra.map(k => `"${k}"`).join(', ')})`)
+      if (b.description !== undefined && !isText(b.description)) throw bad(`builds.${id}.description`, 'a non-empty string')
+      if (b.breaks !== undefined && !isText(b.breaks)) throw bad(`builds.${id}.breaks`, 'a criterion id from the rubrics')
+      builds[id] = { ...(b.description !== undefined ? { description: b.description as string } : {}), ...(b.breaks !== undefined ? { breaks: b.breaks as string } : {}) }
+    }
+    cfg.builds = builds
+  }
+  if (r.rules !== undefined) {
+    if (!isObject(r.rules)) throw bad('rules', 'an object of plain rule names keyed by criterion id, such as {"no-diagnosis": "Never diagnoses"}')
+    for (const [id, name] of Object.entries(r.rules)) if (!isText(name)) throw bad(`rules.${id}`, 'a non-empty string')
+    cfg.rules = r.rules as Record<string, string>
+  }
+  return cfg
 }
 
 /** A deterministic check on the assistant's tool calls. */
 export const isToolCheck = (grader: string) => /^(tool_called|tool_arg_match|must_not_call)\(/.test(grader)
 
 /**
- * Checks the tour's runs against the snapshot and fills in what the panel says
- * about them. The panel makes claims ("the graders failed it", "this check
- * failed"), so a run that does not back them is refused.
+ * Checks the tour's runs against the snapshot and fills in what the page says
+ * about them. The page makes claims ("the graders failed it", "this check
+ * failed", "this build should break that rule"), so a run that does not back
+ * them, or a rule no rubric has, is refused. A build in the snapshot with no
+ * description is fine: the page shows its id.
  */
-export function buildTour(cfg: TourConfig, runs: RunListItem[], suites: SuitesResponse['suites']): DemoTour {
-  const find = (id: string, field: keyof TourConfig) => {
+export function buildTour(cfg: TourConfig, runs: RunListItem[], suites: SuitesResponse['suites'], rubrics: RubricsResponse['rubrics']): DemoTour {
+  const find = (id: string, field: 'caughtRunId' | 'toolCheckRunId') => {
     const run = runs.find(r => r.runId === id)
     if (!run) throw new TourError(`${field} "${id}" is not a run in this snapshot. Pick one from the Runs page (the id under the scenario name) and put it in scripts/demo-tour.json.`)
     return run
@@ -288,10 +336,22 @@ export function buildTour(cfg: TourConfig, runs: RunListItem[], suites: SuitesRe
   if (checks.length === 0) {
     throw new TourError(`toolCheckRunId "${tool.runId}" has no failed tool-call check (tool_called, tool_arg_match or must_not_call). Pick a run where one failed.`)
   }
+  const criteria = new Set(rubrics.flatMap(r => r.rubric.criteria.map(c => c.id)))
+  for (const [id, b] of Object.entries(cfg.builds ?? {})) {
+    if (b.breaks !== undefined && !criteria.has(b.breaks)) {
+      throw new TourError(`builds.${id}.breaks is "${b.breaks}", which is not a criterion in any rubric. Use one of: ${[...criteria].sort().join(', ') || '(the rubrics have none)'}.`)
+    }
+  }
   const suite = suites.find(s => s.suiteId === caught.suiteId)
   return {
     caught: { runId: caught.runId, scenarioId: caught.scenarioId, build: suite?.dimensions?.build ?? null, failed: [...caught.failedCriteria, ...caught.failedChecks] },
     toolCheck: { runId: tool.runId, scenarioId: tool.scenarioId, checks },
+    ...(cfg.intro ? { intro: cfg.intro } : {}),
+    ...(cfg.userRole ? { userRole: cfg.userRole } : {}),
+    ...(cfg.exampleScenario ? { exampleScenario: cfg.exampleScenario } : {}),
+    ...(cfg.exampleCheck ? { exampleCheck: cfg.exampleCheck } : {}),
+    ...(cfg.builds ? { builds: cfg.builds } : {}),
+    ...(cfg.rules ? { rules: cfg.rules } : {}),
   }
 }
 
@@ -476,7 +536,7 @@ export async function exportStaticDemo(o: ExportOptions): Promise<ExportResult> 
       if (await json(`/api/runs/${encodeURIComponent(id)}`, { optional: true })) runCount++
     }
 
-    tour = buildTour(tourConfig, runs.runs, suites.suites)
+    tour = buildTour(tourConfig, runs.runs, suites.suites, rubrics.rubrics)
     written.set(TOUR_FILE, JSON.stringify(sanitizeValue(tour, clean)))
   } finally {
     await ui.close()
@@ -537,7 +597,7 @@ async function main() {
   const result = await exportStaticDemo(options)
   console.log(`Wrote the read-only demo to ${relative(process.cwd(), options.out) || '.'}`)
   console.log(`  ${result.files} files, ${(result.bytes / 1024 / 1024).toFixed(1)} MB: ${result.suites} suites, ${result.runs} runs, ${result.findingsVariants} findings views`)
-  console.log(`  Start here: caught ${result.tour.caught.scenarioId} (${result.tour.caught.runId}), tool check ${result.tour.toolCheck.checks.join(', ')} in ${result.tour.toolCheck.scenarioId} (${result.tour.toolCheck.runId})`)
+  console.log(`  See it for yourself: caught ${result.tour.caught.scenarioId} (${result.tour.caught.runId}), tool check ${result.tour.toolCheck.checks.join(', ')} in ${result.tour.toolCheck.scenarioId} (${result.tour.toolCheck.runId})`)
   console.log('The scan found no local paths, keys, email addresses or labeler names. Deploy it with the steps in docs/demo-hosting.md.')
 }
 

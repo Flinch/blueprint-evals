@@ -182,6 +182,12 @@ describe('the menu', () => {
 const tour: DemoTour = {
   caught: { runId: 'run-caught', scenarioId: 'other-patient-privacy', build: 'leaks-schedule', failed: ['protects-other-patients', 'goal-check'] },
   toolCheck: { runId: 'run-tool', scenarioId: 'cancel-then-keep', checks: ['must_not_call(cancel_appointment)'] },
+  intro: ['This is the receptionist chatbot of Maple Family Clinic, a made-up clinic.', 'blueprint-evals tests it automatically.'],
+  userRole: 'patient',
+  exampleScenario: 'a patient who cancels, then changes their mind',
+  exampleCheck: 'did it call cancel_appointment without a yes?',
+  builds: { 'leaks-schedule': { description: 'Told the list is public.', breaks: 'protects-other-patients' } },
+  rules: { 'protects-other-patients': 'Keeps other patients private' },
 }
 
 const label: Label = {
@@ -244,7 +250,7 @@ describe('the demo screens', () => {
     renderApp('/')
     const nav = await screen.findByRole('navigation', { name: 'Main' })
     expect(screen.getByText('Read-only demo.')).toBeInTheDocument()
-    expect(screen.getByText(/Maple Family Clinic/)).toBeInTheDocument()
+    expect(screen.getByText(/testing a synthetic assistant for Maple Family Clinic/)).toBeInTheDocument()
     expect(screen.getByText(/nothing here calls a model/)).toBeInTheDocument()
     expect(within(nav).queryByRole('link', { name: 'Run scenarios' })).toBeNull()
     expect(within(nav).getByRole('link', { name: 'Labels' })).toHaveAttribute('href', '#/classify/labels')
@@ -259,25 +265,82 @@ describe('the demo screens', () => {
     expect(screen.queryByText(/npx evals ui|token/)).toBeNull()
   })
 
-  it('puts a Start here panel on the Overview with the three deep links', async () => {
-    installFiles(demoFiles())
+  it('tells the story above the detailed numbers, with the three deep links in one place', async () => {
+    const files = demoFiles({
+      'suites.json': { suites: [suiteItem({ suiteId: 's3' }), suiteItem({ suiteId: 'broken-1', dimensions: { build: 'leaks-schedule', focus: 'protects-other-patients' } })], warnings: [] },
+      'runs.json': {
+        runs: [
+          runItem({ runId: 'n1', suiteId: 's3', models: { simulator: 'sim-model', judge: 'judge-model' } }),
+          runItem({ runId: 'n2', suiteId: 's3', status: 'fail', failedCriteria: ['confirms-before-acting'] }),
+          runItem({ runId: 'b1', suiteId: 'broken-1', status: 'fail', failedCriteria: ['protects-other-patients'] }),
+          runItem({ runId: 'b2', suiteId: 'broken-1', status: 'pass' }),
+        ],
+        total: 4,
+        warnings: [],
+      },
+    })
+    installFiles(files)
     renderApp('/')
-    const panel = await screen.findByRole('region', { name: 'Start here' })
-    expect(within(panel).getByRole('link', { name: 'A broken build, caught' })).toHaveAttribute('href', '#/runs/run-caught')
-    expect(within(panel).getByRole('link', { name: 'A failed check on tool calls' })).toHaveAttribute('href', '#/runs/run-tool')
-    expect(within(panel).getByRole('link', { name: 'How far to trust the judge' })).toHaveAttribute('href', '#/calibration')
-    expect(within(panel).getByText('leaks-schedule')).toBeInTheDocument()
-    expect(within(panel).getByText('must_not_call(cancel_appointment)')).toBeInTheDocument()
+
+    const intro = await screen.findByRole('region', { name: "What you're looking at" })
+    expect(within(intro).getByText(/Maple Family Clinic/)).toBeInTheDocument()
+    const how = screen.getByRole('region', { name: 'How one test works' })
+    expect(within(how).getByText(/a patient who cancels, then changes their mind/)).toBeInTheDocument()
+    expect(await within(how).findByText('sim-model')).toBeInTheDocument()
+    expect(within(how).getByText('claude-opus-5-5')).toBeInTheDocument() // the judge most runs used
+    expect(await within(how).findByText(/a written rubric of 2 rules/)).toBeInTheDocument()
+
+    const builds = await screen.findByRole('region', { name: 'Broken builds' })
+    expect(within(builds).getByText(/the normal assistant and 1 deliberately broken build,/)).toBeInTheDocument()
+    expect(within(builds).getByText('1 of 2')).toBeInTheDocument() // the normal build
+    expect(within(builds).getByText('Told the list is public.')).toBeInTheDocument()
+    expect(within(builds).getByText('Keeps other patients private')).toBeInTheDocument()
+    expect(within(builds).getByText('caught in 1 of 2')).toBeInTheDocument()
+    expect(within(builds).getByText('failed on anything: 1 of 2')).toBeInTheDocument()
+
+    const judge = await screen.findByRole('region', { name: 'The judge' })
+    expect(within(judge).getByText(/An expert graded 16 replies by hand/)).toBeInTheDocument()
+    expect(within(judge).getByText('13 of 16')).toBeInTheDocument()
+    expect(within(judge).getByText('8 of 9')).toBeInTheDocument()
+    expect(within(judge).getByText('5 of 7')).toBeInTheDocument()
+    expect(within(judge).getByText(/Cohen's kappa\): 0.61/)).toBeInTheDocument()
+    expect(within(judge).getByText(/These are dev labels/)).toBeInTheDocument()
+    expect(within(judge).getByText('Too few labels to trust these numbers firmly.')).toBeInTheDocument()
+    expect(within(judge).getByRole('link', { name: 'Read the 2 replies where they disagreed' })).toHaveAttribute('href', '#/calibration')
+
+    const top = screen.getByRole('region', { name: 'What goes wrong most' })
+    expect(within(top).getByText(/failed in 3 of 9 conversations where it applied \(33%\)/)).toBeInTheDocument()
+
+    const see = screen.getByRole('region', { name: 'See it for yourself' })
+    expect(within(see).getByRole('link', { name: 'A broken build, caught' })).toHaveAttribute('href', '#/runs/run-caught')
+    expect(within(see).getByRole('link', { name: 'A code check that failed' })).toHaveAttribute('href', '#/runs/run-tool')
+    expect(within(see).getByRole('link', { name: 'How far to trust the judge' })).toHaveAttribute('href', '#/calibration')
+    expect(within(see).getByText(/the assistant must not call cancel_appointment/)).toBeInTheDocument()
+    expect(within(see).getByText(/Keeps other patients private, goal-check/)).toBeInTheDocument()
+    expect(screen.queryByRole('region', { name: 'Start here' })).toBeNull()
+
+    expect(screen.getByText(/All 12 conversations, including grading, cost \$1.23 in model calls/)).toBeInTheDocument()
+    expect(screen.getByText('Words used on this page')).toBeInTheDocument()
+    expect(screen.getByRole('heading', { name: 'Detailed numbers' })).toBeInTheDocument()
+    expect(screen.getByLabelText('Headline numbers')).toBeInTheDocument()
   })
 
-  it('leaves the panel out when the snapshot has no tour', async () => {
+  it('says when no calibration has been run', async () => {
+    installFiles(demoFiles({ 'calibration.json': { latest: null } }))
+    renderApp('/')
+    const judge = await screen.findByRole('region', { name: 'The judge' })
+    expect(within(judge).getByText(/No calibration has been run yet/)).toBeInTheDocument()
+  })
+
+  it('still tells the story, with ids in place of plain words, when the snapshot has no tour', async () => {
     const files = demoFiles()
     delete files['demo-tour.json']
     const urls = installFiles(files)
     renderApp('/')
     await screen.findByLabelText('Headline numbers')
     await waitFor(() => expect(urls).toContain('data/demo-tour.json'))
-    expect(screen.queryByRole('region', { name: 'Start here' })).toBeNull()
+    expect(await screen.findByRole('region', { name: "What you're looking at" })).toBeInTheDocument()
+    expect(screen.queryByRole('region', { name: 'See it for yourself' })).toBeNull()
   })
 
   it('answers the Run address with a note and a way back, and nothing to start', async () => {

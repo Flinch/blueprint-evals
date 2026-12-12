@@ -8,7 +8,7 @@
 /** The snapshot's folder, next to index.html. */
 export const DATA_DIR = 'data'
 
-/** The Start here pointers on the Overview, written by the export script. */
+/** The demo Overview's words and its three deep links, written by the export script. */
 export const TOUR_FILE = 'demo-tour.json'
 
 /**
@@ -94,10 +94,34 @@ export function snapshotFile(apiPath: string): string | null {
   return null
 }
 
-/** What the Overview's Start here panel points at. The export script fills it in from scripts/demo-tour.json and the saved runs. */
+/** One deliberately broken build, in plain words, for the demo Overview. */
+export interface DemoBuild {
+  /** What was changed, as one plain sentence. */
+  description?: string
+  /** The id of the rubric criterion the build was made to break. */
+  breaks?: string
+}
+
+/**
+ * What the demo Overview says beyond the numbers. The export script fills it in
+ * from scripts/demo-tour.json and the saved runs. Every field after the two runs
+ * is optional, so the page still works with a tour file written before they existed.
+ */
 export interface DemoTour {
   /** A conversation from a deliberately broken build that the graders failed. */
   caught: { runId: string; scenarioId: string; build: string | null; failed: string[] }
   /** A run where a code check on the assistant's tool calls failed. */
   toolCheck: { runId: string; scenarioId: string; checks: string[] }
+  /** The opening paragraphs: what the assistant under test is and what it must do. */
+  intro?: string[]
+  /** Who the simulated person plays, such as "patient". */
+  userRole?: string
+  /** An example scenario, to finish "For example, ...". */
+  exampleScenario?: string
+  /** An example code check, as a question. */
+  exampleCheck?: string
+  /** Broken builds by id, as in a suite's `build` dimension. */
+  builds?: Record<string, DemoBuild>
+  /** Plain names of rubric criteria, by criterion id. */
+  rules?: Record<string, string>
 }

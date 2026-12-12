@@ -102,6 +102,19 @@ describe('overview', () => {
     expect(screen.getByText(/6 of 10 runs with a goal check/)).toBeInTheDocument()
   })
 
+  it('has none of the demo story outside the read-only demo, and asks for nothing it needs', async () => {
+    const fake = installFetch(baseRoutes())
+    renderApp('/')
+    await screen.findByLabelText('Headline numbers')
+    for (const name of ["What you're looking at", 'How one test works', 'Broken builds', 'The judge', 'What goes wrong most', 'See it for yourself', 'Start here']) {
+      expect(screen.queryByRole('region', { name }), name).toBeNull()
+    }
+    expect(screen.queryByRole('heading', { name: 'Detailed numbers' })).toBeNull()
+    expect(screen.queryByText('Words used on this page')).toBeNull()
+    expect(fake.to('GET /api/calibration')).toEqual([])
+    expect(fake.to('GET /api/runs')).toEqual([])
+  })
+
   it('shows an unknown cost, never zero, when any run has no price', async () => {
     installFetch(baseRoutes({
       'GET /api/overview': {

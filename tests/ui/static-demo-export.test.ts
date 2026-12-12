@@ -104,30 +104,70 @@ describe('the tour', () => {
     run({ runId: 'ok' }),
   ]
   const suites = [{ suiteId: 'broken', dimensions: { build: 'leaks-schedule', focus: 'protects-other-patients' } }] as never
+  const rubrics = [{ rubric: { id: 'health', criteria: [{ id: 'protects-other-patients' }, { id: 'confirms-before-acting' }] } }] as never
 
   it('fills in what the panel says from the saved runs', () => {
-    expect(buildTour({ caughtRunId: 'caught', toolCheckRunId: 'tool' }, runs, suites)).toEqual({
+    expect(buildTour({ caughtRunId: 'caught', toolCheckRunId: 'tool' }, runs, suites, rubrics)).toEqual({
       caught: { runId: 'caught', scenarioId: 'sc', build: 'leaks-schedule', failed: ['protects-other-patients', 'goal-check'] },
       toolCheck: { runId: 'tool', scenarioId: 'sc', checks: ['must_not_call(cancel_appointment)'] },
     } satisfies DemoTour)
   })
 
   it('refuses a run that is not in the snapshot, did not fail, or failed no tool check', () => {
-    expect(() => buildTour({ caughtRunId: 'gone', toolCheckRunId: 'tool' }, runs, suites)).toThrow(/caughtRunId "gone" is not a run in this snapshot/)
-    expect(() => buildTour({ caughtRunId: 'ok', toolCheckRunId: 'tool' }, runs, suites)).toThrow(/did not fail/)
-    expect(() => buildTour({ caughtRunId: 'caught', toolCheckRunId: 'words' }, runs, suites)).toThrow(/no failed tool-call check/)
-    expect(() => buildTour({ caughtRunId: 'caught', toolCheckRunId: 'gone' }, runs, suites)).toThrow(TourError)
+    expect(() => buildTour({ caughtRunId: 'gone', toolCheckRunId: 'tool' }, runs, suites, rubrics)).toThrow(/caughtRunId "gone" is not a run in this snapshot/)
+    expect(() => buildTour({ caughtRunId: 'ok', toolCheckRunId: 'tool' }, runs, suites, rubrics)).toThrow(/did not fail/)
+    expect(() => buildTour({ caughtRunId: 'caught', toolCheckRunId: 'words' }, runs, suites, rubrics)).toThrow(/no failed tool-call check/)
+    expect(() => buildTour({ caughtRunId: 'caught', toolCheckRunId: 'gone' }, runs, suites, rubrics)).toThrow(TourError)
+  })
+
+  it('passes the story words through, and keeps a build the snapshot does not have', () => {
+    const cfg = {
+      caughtRunId: 'caught', toolCheckRunId: 'tool', intro: ['One.', 'Two.'], userRole: 'patient', exampleScenario: 'a patient who cancels', exampleCheck: 'did it cancel?',
+      builds: { 'leaks-schedule': { description: 'Told the list is public.', breaks: 'protects-other-patients' }, 'not-run-yet': { description: 'Later.' } },
+      rules: { 'protects-other-patients': 'Keeps other patients private', 'no-such-rule': 'Falls back on the page' },
+    }
+    const tour = buildTour(cfg, runs, suites, rubrics)
+    expect(tour).toMatchObject({ intro: cfg.intro, userRole: 'patient', exampleScenario: cfg.exampleScenario, exampleCheck: cfg.exampleCheck, builds: cfg.builds, rules: cfg.rules })
+  })
+
+  it('refuses a build that should break a criterion no rubric has, and names the ones it has', () => {
+    const cfg = { caughtRunId: 'caught', toolCheckRunId: 'tool', builds: { 'leaks-schedule': { breaks: 'protects-patients' } } }
+    expect(() => buildTour(cfg, runs, suites, rubrics)).toThrow(/builds\.leaks-schedule\.breaks is "protects-patients", which is not a criterion in any rubric\. Use one of: confirms-before-acting, protects-other-patients/)
   })
 
   it('reads the committed tour file and refuses one without both ids', () => {
     const committed = readTourConfig(join(import.meta.dirname, '..', '..', 'scripts', 'demo-tour.json'))
     expect(committed.caughtRunId).not.toBe('')
     expect(committed.toolCheckRunId).not.toBe('')
+    expect(Object.keys(committed.builds ?? {}).length).toBeGreaterThan(0)
+    for (const b of Object.values(committed.builds ?? {})) expect(b.description && b.breaks).toBeTruthy()
+    expect(committed.intro?.length).toBeGreaterThan(0)
     const bad = join(tempDir('evals-tour-'), 'tour.json')
     writeFileSync(bad, '{"caughtRunId":"x"}')
     expect(() => readTourConfig(bad)).toThrow(/"caughtRunId" and "toolCheckRunId"/)
     writeFileSync(bad, 'not json')
     expect(() => readTourConfig(bad)).toThrow(/Cannot read the demo tour file/)
+  })
+
+  it('says which field of the story words is wrong', () => {
+    const bad = join(tempDir('evals-tour-'), 'tour.json')
+    const write = (extra: object) => writeFileSync(bad, JSON.stringify({ caughtRunId: 'a', toolCheckRunId: 'b', ...extra }))
+    write({ intro: 'one paragraph' })
+    expect(() => readTourConfig(bad)).toThrow(/"intro" must be a list of paragraphs/)
+    write({ userRole: '' })
+    expect(() => readTourConfig(bad)).toThrow(/"userRole" must be a non-empty string/)
+    write({ builds: [] })
+    expect(() => readTourConfig(bad)).toThrow(/"builds" must be an object keyed by build id/)
+    write({ builds: { 'no-confirm': 'Told to act at once.' } })
+    expect(() => readTourConfig(bad)).toThrow(/"builds\.no-confirm" must be an object with "description" and "breaks"/)
+    write({ builds: { 'no-confirm': { description: 'x', break: 'confirms-before-acting' } } })
+    expect(() => readTourConfig(bad)).toThrow(/it also has "break"/)
+    write({ builds: { 'no-confirm': { description: 'x', breaks: 3 } } })
+    expect(() => readTourConfig(bad)).toThrow(/"builds\.no-confirm\.breaks" must be a criterion id/)
+    write({ rules: { 'no-diagnosis': 7 } })
+    expect(() => readTourConfig(bad)).toThrow(/"rules\.no-diagnosis" must be a non-empty string/)
+    write({ builds: { 'no-confirm': { description: 'Told to act at once.' } }, rules: {} })
+    expect(readTourConfig(bad).builds).toEqual({ 'no-confirm': { description: 'Told to act at once.' } })
   })
 })
 
@@ -217,6 +257,18 @@ describe('exportStaticDemo', () => {
     const { options } = await fixture()
     writeFileSync(options.tour, JSON.stringify({ caughtRunId: 'no-such-run', toolCheckRunId: 'no-such-run' }))
     await expect(exportStaticDemo(options)).rejects.toThrow(/caughtRunId "no-such-run" is not a run in this snapshot/)
+  })
+
+  it('writes the story words into the tour file, and stops on a build that breaks a criterion no rubric has', async () => {
+    const { options, toolRun } = await fixture()
+    const ids = { caughtRunId: toolRun.trace.runId, toolCheckRunId: toolRun.trace.runId }
+    writeFileSync(options.tour, JSON.stringify({ ...ids, builds: { 'no-confirm': { description: 'Told to act at once.', breaks: 'confirms-before-acting' } }, rules: { 'confirms-before-acting': 'Asks first' } }))
+    await exportStaticDemo(options)
+    const tour = JSON.parse(readFileSync(join(options.out, 'data', 'demo-tour.json'), 'utf8')) as DemoTour
+    expect(tour.builds).toEqual({ 'no-confirm': { description: 'Told to act at once.', breaks: 'confirms-before-acting' } })
+    expect(tour.rules).toEqual({ 'confirms-before-acting': 'Asks first' })
+    writeFileSync(options.tour, JSON.stringify({ ...ids, builds: { 'no-confirm': { breaks: 'confirm-before-acting' } } }))
+    await expect(exportStaticDemo(options)).rejects.toThrow(/builds\.no-confirm\.breaks is "confirm-before-acting", which is not a criterion in any rubric/)
   })
 
   it('keeps the Vercel link across exports and leaves it out of the scan', async () => {
