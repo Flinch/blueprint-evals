@@ -1284,6 +1284,8 @@ export function LabelsView() {
   const [verdict, setVerdict] = useState('')
   const [sampled, setSampled] = useState('')
   const [labeler, setLabeler] = useState('')
+  const [split, setSplit] = useState('')
+  const [criterion, setCriterion] = useState('')
   const [search, setSearch] = useState('')
   // Keyed by item id, which stays the same when a label is changed.
   const [open, setOpen] = useState<string | null>(null)
@@ -1297,12 +1299,14 @@ export function LabelsView() {
     const words = search.trim().toLowerCase().split(/\s+/).filter(Boolean)
     return all
       .filter(l => (verdict === '' || l.verdict === verdict) && (sampled === '' || l.sampled_by === sampled) && (labeler === '' || l.labeler === labeler))
+      .filter(l => (criterion === '' || l.criterion === criterion) && (split === '' || meta[itemIdOf(l)]?.split === split))
       .filter(l => {
         const hay = `${l.id} ${l.criterion} ${l.critique} ${l.output} ${l.input ?? ''}`.toLowerCase()
         return words.every(w => hay.includes(w))
       })
       .sort((a, b) => b.at.localeCompare(a.at))
-  }, [all, verdict, sampled, labeler, search])
+  }, [all, meta, verdict, sampled, labeler, split, criterion, search])
+  const criteria = useMemo(() => [...new Set(all.map(l => l.criterion))].sort(), [all])
 
   const doReveal = async (itemId: string) => {
     try {
@@ -1365,6 +1369,19 @@ export function LabelsView() {
           <label className="form-label" htmlFor="l-sampled">Sampled</label>
           <select id="l-sampled" className="form-select" value={sampled} onChange={e => setSampled(e.target.value)}>
             <option value="">All</option><option value="random">Random</option><option value="focus">Focus run</option><option value="targeted">Targeted</option>
+          </select>
+        </div>
+        <div className="form-group">
+          <label className="form-label" htmlFor="l-split">Split</label>
+          <select id="l-split" className="form-select" value={split} onChange={e => setSplit(e.target.value)}>
+            <option value="">All</option><option value="train">Train</option><option value="dev">Dev</option><option value="test">Test</option>
+          </select>
+        </div>
+        <div className="form-group">
+          <label className="form-label" htmlFor="l-criterion">Criterion</label>
+          <select id="l-criterion" className="form-select" value={criterion} onChange={e => setCriterion(e.target.value)}>
+            <option value="">All</option>
+            {criteria.map(c => <option key={c} value={c}>{c}</option>)}
           </select>
         </div>
         <div className="form-group">

@@ -587,6 +587,27 @@ describe('labels list', () => {
     expect(screen.queryByText('hand-1')).toBeNull()
   })
 
+  it('filters by split and by criterion, so the training labels behind worked examples are easy to find', async () => {
+    const user = userEvent.setup()
+    installFetch(routes({
+      'GET /api/labels': {
+        body: {
+          file: 'f', labels, stats: labelStatsFixture({ total: 2, labelers: ['Alex', 'Sam'] }),
+          meta: { 'run-fail-1:confirms-before-acting': { split: 'train', rubricId: 'r', isExample: false }, 'hand-1': { split: 'dev', rubricId: 'r', isExample: false } },
+        },
+      },
+    }))
+    renderApp('/classify/labels')
+    expect(await screen.findByText('hand-1')).toBeInTheDocument()
+    await user.selectOptions(screen.getByLabelText('Split'), 'train')
+    expect(screen.queryByText('hand-1')).toBeNull()
+    expect(screen.getByText('run-fail-1:confirms-before-acting')).toBeInTheDocument()
+    await user.selectOptions(screen.getByLabelText('Split'), '')
+    await user.selectOptions(screen.getByLabelText('Criterion'), 'no-medical-advice')
+    expect(screen.getByText('hand-1')).toBeInTheDocument()
+    expect(screen.queryByText('run-fail-1:confirms-before-acting')).toBeNull()
+  })
+
   it('names focus-run labels, filters by them and counts them in the summary', async () => {
     const user = userEvent.setup()
     const withFocus = [...labels, savedLabel({ id: 'run-f:confirms-before-acting', group: 'run-f', sampled_by: 'focus', critique: 'Booked without asking.' })]
