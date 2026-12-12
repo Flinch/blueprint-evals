@@ -8,7 +8,8 @@
 // workdir with no environment and a provider factory that throws, so this
 // script can never spend money. What it writes is sanitized (absolute paths
 // become repo-relative) and then scanned. Anything that looks like a local path,
-// a key or an email address stops the export.
+// a key, an email address or a labeler name stops the export. Every label is
+// shown as written by "Expert", and the page asks search engines not to index it.
 //
 // Usage:
 //   npm run demo:export [-- --scenarios <path>] [-- --config <file>] [-- --workdir <dir>] [-- --out <dir>] [-- --tour <file>]
@@ -119,6 +120,65 @@ export function sanitizeValue<T>(value: T, clean: (s: string) => string): T {
   return walk(value) as T
 }
 
+// ---------------------------------------------------------- labeler names
+
+/** The author every label is shown with in the demo, whoever wrote it. */
+export const DEMO_LABELER = 'Expert'
+
+/** Every labeler name in a JSON value: each `labeler` field and each entry of a `labelers` list. */
+export function labelerNames(value: unknown, into = new Set<string>()): Set<string> {
+  if (Array.isArray(value)) for (const x of value) labelerNames(x, into)
+  else if (value && typeof value === 'object') {
+    for (const [k, x] of Object.entries(value)) {
+      if (k === 'labeler' && typeof x === 'string') {
+        into.add(x)
+      } else if (k === 'labelers' && Array.isArray(x)) {
+        for (const n of x) if (typeof n === 'string') into.add(n)
+      } else {
+        labelerNames(x, into)
+      }
+    }
+  }
+  return into
+}
+
+/** Shows every label's author as DEMO_LABELER: the `labeler` fields, and a `labelers` list becomes that one name. */
+export function anonymizeLabelers<T>(value: T): T {
+  const walk = (v: unknown): unknown => {
+    if (Array.isArray(v)) return v.map(walk)
+    if (v && typeof v === 'object') {
+      return Object.fromEntries(Object.entries(v).map(([k, x]) => {
+        if (k === 'labeler' && typeof x === 'string') return [k, DEMO_LABELER]
+        if (k === 'labelers' && Array.isArray(x)) return [k, x.length > 0 ? [DEMO_LABELER] : []]
+        return [k, walk(x)]
+      }))
+    }
+    return v
+  }
+  return walk(value) as T
+}
+
+/** The same for the findings Markdown, which names the author in "Labelled by <name> on". */
+export function anonymizeLabelersText(text: string, names: Iterable<string>): string {
+  let out = text
+  for (const n of names) out = out.split(`Labelled by ${n} on `).join(`Labelled by ${DEMO_LABELER} on `)
+  return out
+}
+
+/** A whole-word match, so a short name never matches inside another word. */
+const hasWord = (text: string, word: string) => new RegExp(`(?<![\\p{L}\\p{N}_])${escapeRe(word)}(?![\\p{L}\\p{N}_])`, 'u').test(text)
+
+// ---------------------------------------------------------- search engines
+
+/**
+ * Written next to the page as vercel.json. The demo is shared by link, so it
+ * asks search engines to leave every file out of their index.
+ */
+export const VERCEL_CONFIG = {
+  headers: [{ source: '/(.*)', headers: [{ key: 'X-Robots-Tag', value: 'noindex, nofollow' }] }],
+}
+const ROBOTS_META = '<meta name="robots" content="noindex, nofollow" />'
+
 // ---------------------------------------------------------------- the scan
 
 export interface Secret {
@@ -142,6 +202,8 @@ export interface ScanOptions {
   /** Absolute paths that must not appear, such as the repository and the workdir. */
   paths: string[]
   secrets: Secret[]
+  /** Labeler names that must not appear, as whole words, once every label shows DEMO_LABELER. */
+  names?: string[]
 }
 
 const EMAIL = /[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,}/
@@ -157,6 +219,7 @@ export function scanForLeaks(files: { name: string; text: string }[], o: ScanOpt
     const email = EMAIL.exec(text)
     if (email) problems.push(`${name}: has an email address (${email[0]})`)
     for (const s of o.secrets) if (text.includes(s.value)) problems.push(`${name}: has the value of $${s.name}`)
+    for (const n of o.names ?? []) if (n !== DEMO_LABELER && n.trim() !== '' && hasWord(text, n)) problems.push(`${name}: has the labeler name "${n}"`)
   }
   return problems
 }
@@ -335,7 +398,9 @@ export async function exportStaticDemo(o: ExportOptions): Promise<ExportResult> 
 
   const clean = createSanitizer({ repoRoot, workdir, home })
   const written = new Map<string, string>()
-  const save = (apiPath: string, text: string) => {
+  // Filled from every response before the findings Markdown is read, so its "Labelled by" lines can be rewritten too.
+  const names = new Set<string>()
+  const save =(apiPath: string, text: string) => {
     const file = snapshotFile(apiPath)
     if (file === null) throw new Error(`No snapshot file for ${apiPath}. Add it to ui/src/api/static-paths.ts.`)
     written.set(file, text)
@@ -361,14 +426,16 @@ export async function exportStaticDemo(o: ExportOptions): Promise<ExportResult> 
       const r = await get(ui, apiPath)
       if (r.status === 404 && optional) return null
       if (r.status !== 200) throw new Error(`GET ${apiPath} answered ${r.status}: ${r.text.slice(0, 300)}`)
-      const body = sanitizeValue(JSON.parse(r.text) as T, clean)
+      const raw = JSON.parse(r.text) as T
+      labelerNames(raw, names)
+      const body = anonymizeLabelers(sanitizeValue(raw, clean))
       save(apiPath, JSON.stringify(body))
       return body
     }
     const text = async (apiPath: string) => {
       const r = await get(ui, apiPath)
       if (r.status !== 200) throw new Error(`GET ${apiPath} answered ${r.status}: ${r.text.slice(0, 300)}`)
-      save(apiPath, clean(r.text))
+      save(apiPath, anonymizeLabelersText(clean(r.text), names))
     }
 
     // The same paths and queries the pages ask for, so snapshotFile maps them to these files.
@@ -420,13 +487,20 @@ export async function exportStaticDemo(o: ExportOptions): Promise<ExportResult> 
     mkdirSync(dirname(full), { recursive: true })
     writeFileSync(full, body)
   }
+  writeFileSync(join(out, 'vercel.json'), `${JSON.stringify(VERCEL_CONFIG, null, 2)}\n`)
+  // The header covers Vercel. The tag covers the page on any other host.
+  const page = join(out, 'index.html')
+  if (existsSync(page)) {
+    const html = readFileSync(page, 'utf8')
+    if (!html.includes(ROBOTS_META)) writeFileSync(page, html.replace(/<head>/i, `<head>\n    ${ROBOTS_META}`))
+  }
 
   // The whole folder is scanned, the built page included.
   const files = walk(out)
   const texts = files
     .filter(f => TEXT_FILE.test(f.slice(f.lastIndexOf(sep) + 1)))
     .map(f => ({ name: relative(out, f), text: readFileSync(f, 'utf8') }))
-  const problems = scanForLeaks(texts, { home, paths: [repoRoot, workdir, scenarios, config, out], secrets: [...secretEnvValues(o.env ?? process.env), { name: 'the export server token', value: ui.token }] })
+  const problems = scanForLeaks(texts, { home, paths: [repoRoot, workdir, scenarios, config, out], secrets: [...secretEnvValues(o.env ?? process.env), { name: 'the export server token', value: ui.token }], names: [...names] })
   if (problems.length > 0) {
     // Nothing that failed the scan is left behind to be deployed by mistake.
     clearOut(out)
@@ -464,7 +538,7 @@ async function main() {
   console.log(`Wrote the read-only demo to ${relative(process.cwd(), options.out) || '.'}`)
   console.log(`  ${result.files} files, ${(result.bytes / 1024 / 1024).toFixed(1)} MB: ${result.suites} suites, ${result.runs} runs, ${result.findingsVariants} findings views`)
   console.log(`  Start here: caught ${result.tour.caught.scenarioId} (${result.tour.caught.runId}), tool check ${result.tour.toolCheck.checks.join(', ')} in ${result.tour.toolCheck.scenarioId} (${result.tour.toolCheck.runId})`)
-  console.log('The scan found no local paths, keys or email addresses. Deploy it with the steps in docs/demo-hosting.md.')
+  console.log('The scan found no local paths, keys, email addresses or labeler names. Deploy it with the steps in docs/demo-hosting.md.')
 }
 
 const entry = process.argv[1] ? resolve(process.argv[1]) : ''

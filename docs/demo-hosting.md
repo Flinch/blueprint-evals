@@ -14,6 +14,7 @@ This writes `dist/demo/`, which git ignores:
 
 - `index.html` and `assets/`: the page, built with `VITE_STATIC_DEMO=1`. Asset URLs are relative, so the folder works from any path.
 - `data/`: the JSON of every read the screens make, taken from the real API over `.evals/`.
+- `vercel.json`: sends `X-Robots-Tag: noindex, nofollow` with every file, so search engines leave the demo out of their results. The page also carries a robots meta tag that says the same, for any other host. The demo is meant to be shared by link.
 
 The defaults are the health-bot scenarios and config and this repository as the workdir. Each can be changed:
 
@@ -33,10 +34,13 @@ The export rewrites absolute paths: anything in the repository becomes repo-rela
 - `sk-ant`
 - an email address
 - the value of any environment variable whose name contains KEY, TOKEN or SECRET (values of 8 characters or more)
+- the name of anyone who labelled, as a whole word
 
 When the scan stops it, the export lists each file and what it found, removes what it wrote, and exits with an error. Fix the data and run it again.
 
-The scan cannot judge what people wrote. Labels are published as written: each one shows the expert's critique and the labeler's name. Read the label list before the first deploy.
+Every label is shown as written by "Expert". The real names are replaced in the labels, the findings and the findings Markdown, and the scan stops the export if one is still anywhere, for example inside a critique.
+
+The scan cannot judge what people wrote. Critiques are published as written, so read the label list before the first deploy.
 
 ## Choose the Start here runs
 

@@ -2,7 +2,7 @@ import { existsSync, readdirSync, readFileSync, statSync, writeFileSync } from '
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import {
-  buildTour, createSanitizer, exportStaticDemo, findingsVariants, LeakError, readTourConfig, sanitizeValue, scanForLeaks, secretEnvValues, TourError,
+  anonymizeLabelers, anonymizeLabelersText, buildTour, createSanitizer, DEMO_LABELER, exportStaticDemo, labelerNames, findingsVariants, LeakError, readTourConfig, sanitizeValue, scanForLeaks, secretEnvValues, TourError,
   type ExportOptions,
 } from '../../scripts/export-static-demo.js'
 import { seedDemo } from '../../scripts/seed-demo.js'
@@ -73,6 +73,22 @@ describe('the leak scan', () => {
   it('looks for the values of variables named like secrets, long enough to mean something', () => {
     const found = secretEnvValues({ ANTHROPIC_API_KEY: 'sk-ant-xxxxxxxxxx', GITHUB_TOKEN: 'ghp_abcdefgh', MY_SECRET: 'short', DEBUG_KEYS: '1', PATH: '/usr/bin:/bin' })
     expect(found.map(s => s.name).sort()).toEqual(['ANTHROPIC_API_KEY', 'GITHUB_TOKEN'])
+  })
+})
+
+describe('labeler names', () => {
+  it('shows every label author as Expert, in the fields, the labelers list and the findings Markdown', () => {
+    const raw = { labels: [{ id: 'a', labeler: 'Ada' }, { id: 'b', labeler: 'Bo', nested: { labeler: 'Cy' } }], labelers: ['Ada', 'Bo'], critique: 'labeler stays a word' }
+    expect([...labelerNames(raw)].sort()).toEqual(['Ada', 'Bo', 'Cy'])
+    expect(anonymizeLabelers(raw)).toEqual({ labels: [{ id: 'a', labeler: DEMO_LABELER }, { id: 'b', labeler: DEMO_LABELER, nested: { labeler: DEMO_LABELER } }], labelers: [DEMO_LABELER], critique: 'labeler stays a word' })
+    expect(anonymizeLabelers({ labelers: [] })).toEqual({ labelers: [] })
+    expect(anonymizeLabelersText('Item `x`. Labelled by Ada on 2026-12-01 10:00 UTC.', ['Ada'])).toBe('Item `x`. Labelled by Expert on 2026-12-01 10:00 UTC.')
+  })
+
+  it('stops the export when a labeler name is still in the text, as a whole word', () => {
+    const scan = (text: string) => scanForLeaks([{ name: 'f.json', text }], { home: '/nonexistent-home', paths: [], secrets: [], names: ['Ada', DEMO_LABELER] })
+    expect(scan('Ada wrote this')).toEqual(['f.json: has the labeler name "Ada"'])
+    expect(scan('Adams and Canada, by Expert')).toEqual([])
   })
 })
 
@@ -171,11 +187,19 @@ describe('exportStaticDemo', () => {
     expect(tour.toolCheck.runId).toBe(toolRun.trace.runId)
     expect(tour.toolCheck.checks.length).toBeGreaterThan(0)
 
+    // Every label shows the same author, and the real names are gone from every file.
+    const labels = JSON.parse(readFileSync(join(data, 'labels.json'), 'utf8')) as LabelsResponse
+    expect(labels.labels.length).toBeGreaterThan(0)
+    expect(new Set(labels.labels.map(l => l.labeler))).toEqual(new Set([DEMO_LABELER]))
+    // Nothing for search engines to index, on Vercel or anywhere else.
+    expect(JSON.parse(readFileSync(join(options.out, 'vercel.json'), 'utf8')).headers[0].headers).toEqual([{ key: 'X-Robots-Tag', value: 'noindex, nofollow' }])
+
     // No absolute path of any kind: not the workdir (in either spelling), not a home directory, not a temp directory.
     for (const f of walk(options.out)) {
       const text = readFileSync(f, 'utf8')
       expect(text, f).not.toContain(workdir)
       expect(text, f).not.toMatch(/\/Users\/|\/home\/|\/private\/|\/var\/folders\/|\/tmp\//)
+      expect(text, f).not.toMatch(/Demo reviewer [AB]/)
     }
   })
 
