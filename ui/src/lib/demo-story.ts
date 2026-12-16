@@ -45,6 +45,8 @@ export interface BrokenBuildResult {
   hasDescription: boolean
   /** The criteria it was made to break: the tour's `breaks`, else the suite's `focus` dimension. Empty when neither says. */
   targets: string[]
+  /** How the build was broken, from the tour. Absent when the tour does not say. */
+  changes?: 'code' | 'prompt'
   suiteIds: string[]
   runs: number
   /** Runs that ended in an error. They have no full grading, so they are left out of both counts below. */
@@ -99,6 +101,7 @@ export function buildResults(runs: RunListItem[], suites: SuiteListItem[], tour:
         description: cfg?.description ?? build,
         hasDescription: cfg?.description !== undefined,
         targets: cfg?.breaks ? [cfg.breaks] : (focusOf.get(build) ?? []),
+        ...(cfg?.changes ? { changes: cfg.changes } : {}),
         suiteIds: [],
         runs: 0, errors: 0, notApplicable: 0, applied: 0, caught: 0, graded: 0, failedAny: 0,
       }

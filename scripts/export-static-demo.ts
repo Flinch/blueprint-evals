@@ -297,11 +297,16 @@ export function readTourConfig(file: string): TourConfig {
     const builds: Record<string, DemoBuild> = {}
     for (const [id, b] of Object.entries(r.builds)) {
       if (!isObject(b)) throw bad(`builds.${id}`, 'an object with "description" and "breaks"')
-      const extra = Object.keys(b).filter(k => k !== 'description' && k !== 'breaks')
-      if (extra.length > 0) throw bad(`builds.${id}`, `an object with only "description" and "breaks" (it also has ${extra.map(k => `"${k}"`).join(', ')})`)
+      const extra = Object.keys(b).filter(k => k !== 'description' && k !== 'breaks' && k !== 'changes')
+      if (extra.length > 0) throw bad(`builds.${id}`, `an object with only "description", "breaks" and "changes" (it also has ${extra.map(k => `"${k}"`).join(', ')})`)
       if (b.description !== undefined && !isText(b.description)) throw bad(`builds.${id}.description`, 'a non-empty string')
       if (b.breaks !== undefined && !isText(b.breaks)) throw bad(`builds.${id}.breaks`, 'a criterion id from the rubrics')
-      builds[id] = { ...(b.description !== undefined ? { description: b.description as string } : {}), ...(b.breaks !== undefined ? { breaks: b.breaks as string } : {}) }
+      if (b.changes !== undefined && b.changes !== 'code' && b.changes !== 'prompt') throw bad(`builds.${id}.changes`, '"code" or "prompt"')
+      builds[id] = {
+        ...(b.description !== undefined ? { description: b.description as string } : {}),
+        ...(b.breaks !== undefined ? { breaks: b.breaks as string } : {}),
+        ...(b.changes !== undefined ? { changes: b.changes as 'code' | 'prompt' } : {}),
+      }
     }
     cfg.builds = builds
   }

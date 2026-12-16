@@ -102,6 +102,12 @@ export interface DemoBuild {
   description?: string
   /** The id of the rubric criterion the build was made to break. */
   breaks?: string
+  /**
+   * How the build was broken. "code": the code replaces the reply, so every
+   * reply is broken. "prompt": only the instructions changed, and the model may
+   * still behave well. Left out, the page shows the build without either group.
+   */
+  changes?: 'code' | 'prompt'
 }
 
 /**

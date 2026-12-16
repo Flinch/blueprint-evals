@@ -93,6 +93,15 @@ describe('build results', () => {
   it('lists broken builds in the tour order, then the rest by id', () => {
     expect(buildResults(runs, suites, tour).broken.map(b => b.build)).toEqual(['softened', 'leaks', 'bare', 'mystery'])
   })
+
+  it('carries how each build was broken from the tour, and leaves it out when the tour does not say', () => {
+    const marked: DemoTour = { ...tour, builds: { softened: { ...tour.builds!.softened, changes: 'prompt' }, leaks: { ...tour.builds!.leaks, changes: 'code' } } }
+    const { broken } = buildResults(runs, suites, marked)
+    expect(broken.find(b => b.build === 'leaks')!.changes).toBe('code')
+    expect(broken.find(b => b.build === 'softened')!.changes).toBe('prompt')
+    expect(broken.find(b => b.build === 'mystery')).not.toHaveProperty('changes')
+    expect(buildResults(runs, suites, tour).broken.find(b => b.build === 'leaks')).not.toHaveProperty('changes')
+  })
 })
 
 describe('calibration in plain counts', () => {

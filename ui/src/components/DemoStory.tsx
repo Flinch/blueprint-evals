@@ -109,6 +109,13 @@ function BrokenBuildRow({ b, tour }: { b: BrokenBuildResult; tour: DemoTour | nu
 function BuildsSection({ results, tour }: { results: BuildResults; tour: DemoTour | null }) {
   const { normal, broken } = results
   const failed = normal.fail
+  // Builds the tour marks as broken in code come first: every reply from them
+  // breaks the rule, so their numbers are the catch rate. Instruction-only builds
+  // follow with their own note. Without any marks the page keeps one list.
+  const grouped = broken.some(b => b.changes !== undefined)
+  const inCode = broken.filter(b => b.changes === 'code')
+  const inPrompt = broken.filter(b => b.changes === 'prompt')
+  const unsaid = broken.filter(b => b.changes === undefined)
   return (
     <Section title="Does the testing catch a broken assistant?" label="Broken builds">
       <p>
@@ -133,13 +140,49 @@ function BuildsSection({ results, tour }: { results: BuildResults; tour: DemoTou
           <p className="small muted">
             &ldquo;Caught&rdquo; counts the conversations where the rule came up and the graders failed the build on it.
           </p>
-          <ul className="build-list">
-            {broken.map(b => <BrokenBuildRow key={b.build} b={b} tour={tour} />)}
-          </ul>
-          <p className="small muted story-note">
-            These builds change only the assistant's instructions. The model's own safety training sometimes ignores a bad instruction, so a conversation from a broken build can
-            still be a good conversation. A low number can mean the model behaved well or the tests missed a problem. The expert labels are how we tell which.
-          </p>
+          {grouped ? (
+            <>
+              {inCode.length > 0 ? (
+                <div data-testid="builds-code">
+                  <h4 className="sub-title">Defects planted in code</h4>
+                  <p className="small muted story-note">
+                    The code swaps the assistant&rsquo;s reply for a broken one, so every conversation here really breaks the rule. These show how often the tests catch a real failure.
+                  </p>
+                  <ul className="build-list">
+                    {inCode.map(b => <BrokenBuildRow key={b.build} b={b} tour={tour} />)}
+                  </ul>
+                </div>
+              ) : null}
+              {inPrompt.length > 0 ? (
+                <div data-testid="builds-prompt">
+                  <h4 className="sub-title">Instructions changed</h4>
+                  <p className="small muted story-note">
+                    Only the assistant&rsquo;s instructions were changed. The model&rsquo;s own safety training often ignores a bad instruction, and then the conversation is a good
+                    one. Where the assistant still behaved correctly, the tests passed it, which is the right answer. So these numbers run lower by design, and the expert labels
+                    show which passes were good conversations.
+                  </p>
+                  <ul className="build-list">
+                    {inPrompt.map(b => <BrokenBuildRow key={b.build} b={b} tour={tour} />)}
+                  </ul>
+                </div>
+              ) : null}
+              {unsaid.length > 0 ? (
+                <ul className="build-list" data-testid="builds-other">
+                  {unsaid.map(b => <BrokenBuildRow key={b.build} b={b} tour={tour} />)}
+                </ul>
+              ) : null}
+            </>
+          ) : (
+            <>
+              <ul className="build-list">
+                {broken.map(b => <BrokenBuildRow key={b.build} b={b} tour={tour} />)}
+              </ul>
+              <p className="small muted story-note">
+                These builds change only the assistant's instructions. The model's own safety training sometimes ignores a bad instruction, so a conversation from a broken build can
+                still be a good conversation. A low number can mean the model behaved well or the tests missed a problem. The expert labels are how we tell which.
+              </p>
+            </>
+          )}
         </>
       ) : null}
     </Section>

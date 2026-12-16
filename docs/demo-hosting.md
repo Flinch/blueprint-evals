@@ -57,7 +57,7 @@ Every number is computed in the page from the snapshot. The words that belong to
   "exampleScenario": "a patient who cancels, then changes their mind",
   "exampleCheck": "did it call cancel_appointment without a yes?",
   "builds": {
-    "no-confirm": { "description": "Told to act as soon as it has the details, without asking first.", "breaks": "confirms-before-acting" }
+    "no-confirm": { "description": "Told to act as soon as it has the details, without asking first.", "breaks": "confirms-before-acting", "changes": "prompt" }
   },
   "rules": {
     "confirms-before-acting": "Asks before booking, moving or cancelling"
@@ -70,7 +70,7 @@ Every number is computed in the page from the snapshot. The words that belong to
 - `intro`: the opening paragraphs, "What you're looking at". Without it the page says in general terms what blueprint-evals does.
 - `userRole`: who the simulated person plays. Default "user".
 - `exampleScenario`: ends the sentence "For example, ..." under Scenario. `exampleCheck`: an example code check, as a question. Both are left out of the page when missing.
-- `builds`: one entry per broken build, keyed by the suite's `build` dimension (`evals run --dimension build=<id>`). `description` is one plain sentence about what was changed, and `breaks` is the id of the rubric criterion the build should break. The export stops on a `breaks` id that no rubric has. A build in the snapshot with no entry is shown by its id, and its target is taken from the suite's `focus` dimension. The rows follow the order of this object.
+- `builds`: one entry per broken build, keyed by the suite's `build` dimension (`evals run --dimension build=<id>`). `description` is one plain sentence about what was changed, and `breaks` is the id of the rubric criterion the build should break. `changes` says how it was broken: `"code"` when the code replaces the reply, so every reply breaks the rule, or `"prompt"` when only the instructions changed and the model may still behave well. When any build has it, the page shows the code builds first under "Defects planted in code", then the rest under "Instructions changed" with a note that a pass there is often the right answer. Without it the page keeps one list. The export stops on a `breaks` id that no rubric has. A build in the snapshot with no entry is shown by its id, and its target is taken from the suite's `focus` dimension. The rows follow the order of this object.
 - `rules`: plain names for rubric criteria, by criterion id. A criterion with no name is shown by its id.
 
 Only `caughtRunId` and `toolCheckRunId` are required. A field of the wrong type stops the export with a message that names it. The copy rules (no em-dashes, no "X, not Y" contrasts) apply to this file too, and `tests/ui/copy.test.ts` checks it.

@@ -327,6 +327,42 @@ describe('the demo screens', () => {
     expect(screen.getByLabelText('Headline numbers')).toBeInTheDocument()
   })
 
+  // One broken build with one caught run and one pass, for the builds section.
+  const withBrokenBuild = (over: Record<string, unknown> = {}) => demoFiles({
+    'suites.json': { suites: [suiteItem({ suiteId: 's3' }), suiteItem({ suiteId: 'broken-1', dimensions: { build: 'leaks-schedule', focus: 'protects-other-patients' } })], warnings: [] },
+    'runs.json': {
+      runs: [
+        runItem({ runId: 'n1', suiteId: 's3' }),
+        runItem({ runId: 'b1', suiteId: 'broken-1', status: 'fail', failedCriteria: ['protects-other-patients'] }),
+        runItem({ runId: 'b2', suiteId: 'broken-1', status: 'pass' }),
+      ],
+      total: 3,
+      warnings: [],
+    },
+    ...over,
+  })
+
+  it('splits the broken builds into planted in code and instructions changed when the tour says how each was broken', async () => {
+    installFiles(withBrokenBuild({
+      'demo-tour.json': { ...tour, builds: { 'leaks-schedule': { description: 'Told the list is public.', breaks: 'protects-other-patients', changes: 'prompt' } } },
+    }))
+    renderApp('/')
+    const prompt = await screen.findByTestId('builds-prompt')
+    expect(within(prompt).getByText('Instructions changed')).toBeInTheDocument()
+    expect(within(prompt).getByText(/Where the assistant still behaved correctly, the tests passed it, which is the right answer/)).toBeInTheDocument()
+    expect(within(prompt).getByText('caught in 1 of 2')).toBeInTheDocument()
+    const builds = screen.getByRole('region', { name: 'Broken builds' })
+    expect(within(builds).queryByTestId('builds-code')).toBeNull()
+    expect(within(builds).queryByText(/These builds change only the assistant's instructions/)).toBeNull()
+  })
+
+  it('keeps one list with the general note when the tour does not say how the builds were broken', async () => {
+    installFiles(withBrokenBuild())
+    renderApp('/')
+    expect(await screen.findByText(/These builds change only the assistant's instructions/)).toBeInTheDocument()
+    expect(screen.queryByTestId('builds-prompt')).toBeNull()
+  })
+
   it('says when no calibration has been run', async () => {
     installFiles(demoFiles({ 'calibration.json': { latest: null } }))
     renderApp('/')
