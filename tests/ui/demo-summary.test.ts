@@ -109,9 +109,9 @@ describe('the calibration history', () => {
 describe('the summary page', () => {
   it('leads with the agreement on the held-back labels, computed from the calibration', () => {
     const page = text(renderSummaryPage(input()))
-    expect(page).toContain('An AI judge agreed with a human expert on 82 of 85 calls it had never seen.')
+    expect(page).toContain('An AI judge agreed with a human expert on 82 of 85 verdicts about conversations it had never seen.')
     expect(page).toContain('These 85 came from 73 conversations held back while the rules were written.')
-    expect(page).toContain('96%\nAgreement with the expert\n82 of 85 calls')
+    expect(page).toContain('96%\nAgreement with the expert\n82 of 85 verdicts')
     expect(page).toContain('44 of 46\nFailures caught')
     expect(page).toContain('0.93')
     expect(page).toContain('The clinic is made up and every patient is synthetic.')
@@ -136,11 +136,11 @@ describe('the summary page', () => {
     expect(page).not.toContain('Asks first')
   })
 
-  it('shows every call as a square, the rates with their 95% range, and the blind labels', () => {
+  it('shows every verdict as a square, the rates with their 95% range, and the blind labels', () => {
     const html = renderSummaryPage(input())
     expect(html.match(/class="sq-agree"/g)).toHaveLength(82)
     expect(html.match(/class="sq-disagree"/g)).toHaveLength(3)
-    expect(html).toContain('aria-label="85 squares, one per call: 82 where the judge and the expert agreed, 3 where they disagreed."')
+    expect(html).toContain('aria-label="85 squares, one per verdict: 82 where the judge and the expert agreed, 3 where they disagreed."')
     const page = text(html)
     expect(page).toContain('Replies the expert failed, the judge failed too\n44 of 46\n(96%)\n95% range 85% to 99%')
     expect(page).toContain('Replies the expert passed, the judge passed too\n38 of 39\n(97%)')
@@ -158,8 +158,8 @@ describe('the summary page', () => {
   it('states its limits from the data', () => {
     const page = text(renderSummaryPage(input()))
     expect(page).toContain("One expert labelled everything, so the judge is measured against one person's view.")
-    expect(page).toContain('48 of the 85 calls come from builds made to fail')
-    expect(page).toContain('The calls cover 2 of the 4 rules, 29 to 56 per rule')
+    expect(page).toContain('48 of the 85 verdicts come from builds made to fail')
+    expect(page).toContain('The verdicts cover 2 of the 4 rules, 29 to 56 per rule')
   })
 
   it('links to the dashboard, asks search engines to stay away, and sends old dashboard links on', () => {
@@ -186,7 +186,7 @@ describe('the summary page', () => {
 
   it('does not claim the labels were unseen when the latest calibration is on the dev split', () => {
     const page = text(renderSummaryPage(input({ latest: records[3]! })))
-    expect(page).toContain('An AI judge agreed with a human expert on 84 of 85 calls.')
+    expect(page).toContain('An AI judge agreed with a human expert on 84 of 85 verdicts.')
     expect(page).toContain('Measured on the development labels, the ones the rules were tuned on.')
   })
 

@@ -152,13 +152,13 @@ function hero(story: CalibrationStory | null, conversations: number, tour: DemoT
   }
   const o = story.overall
   const f = story.expertFail
-  const unseen = story.split === 'test' ? ' it had never seen' : ''
+  const unseen = story.split === 'test' ? ' about conversations it had never seen' : ''
   const held =
     story.split === 'test'
       ? `These ${num(story.n)} came from ${plural(conversations, 'conversation')} held back while the rules were written.`
       : `Measured on the development labels, the ones the rules were tuned on.`
   const tiles = [
-    `<div class="tile"><div class="tile-value">${pct(o.agreed, o.of)}</div><div class="tile-label">Agreement with the expert</div><div class="tile-note">${num(o.agreed)} of ${num(o.of)} calls</div></div>`,
+    `<div class="tile"><div class="tile-value">${pct(o.agreed, o.of)}</div><div class="tile-label">Agreement with the expert</div><div class="tile-note">${num(o.agreed)} of ${num(o.of)} verdicts</div></div>`,
     f.of > 0
       ? `<div class="tile"><div class="tile-value">${num(f.agreed)} of ${num(f.of)}</div><div class="tile-label">Failures caught</div><div class="tile-note">${pct(f.agreed, f.of)} of the replies the expert failed</div></div>`
       : '',
@@ -169,8 +169,8 @@ function hero(story: CalibrationStory | null, conversations: number, tour: DemoT
   return `
   <header class="hero">
     <p class="eyebrow">blueprint-evals demo</p>
-    <h1>An AI judge agreed with a human expert on ${num(o.agreed)} of ${num(o.of)} calls${unseen}.</h1>
-    <p class="lead">A call is one conversation graded against one rule: pass or fail. ${held}</p>
+    <h1>An AI judge agreed with a human expert on ${num(o.agreed)} of ${num(o.of)} verdicts${unseen}.</h1>
+    <p class="lead">A verdict is a pass or a fail for one conversation, judged against one rule. ${held}</p>
     ${intro}
     <div class="tiles">${tiles}</div>
   </header>`
@@ -225,7 +225,7 @@ function buildsSection(tour: DemoTour, runs: RunListItem[], suites: SuiteListIte
   )
 }
 
-/** A dot grid of every call: agreed first, then the disagreements, marked with a cross. */
+/** A dot grid of every verdict: agreed first, then the disagreements, marked with a cross. */
 function waffle(agreed: number, total: number): string {
   const cols = Math.min(total, Math.max(10, Math.ceil(total / 5)))
   const rows = Math.ceil(total / cols)
@@ -246,7 +246,7 @@ function waffle(agreed: number, total: number): string {
       )
     }
   }
-  const label = `${num(total)} squares, one per call: ${num(agreed)} where the judge and the expert agreed, ${num(total - agreed)} where they disagreed.`
+  const label = `${num(total)} squares, one per verdict: ${num(agreed)} where the judge and the expert agreed, ${num(total - agreed)} where they disagreed.`
   return `<svg class="waffle" viewBox="0 0 ${w} ${h}" role="img" aria-label="${esc(label)}"><title>${esc(label)}</title>${squares.join('')}</svg>
     <ul class="legend" aria-hidden="true"><li><span class="key key-agree"></span>Agreed ${num(agreed)}</li><li><span class="key key-disagree"></span>Disagreed ${num(total - agreed)}</li></ul>`
 }
@@ -281,7 +281,7 @@ function trustSection(story: CalibrationStory | null): string {
   return section(
     'trust',
     'Can the judge be trusted?',
-    `The judge and the expert graded the same ${num(story.n)} calls. Each square is one call.`,
+    `The judge and the expert each gave ${num(story.n)} verdicts on the same conversations. Each square is one of them.`,
     waffle(story.overall.agreed, story.n) + rates + noteHtml,
   )
 }
@@ -345,14 +345,14 @@ function limitsSection(input: SummaryInput, story: CalibrationStory | null, rule
   const r = input.latest?.report
   if (r) {
     if (r.focusLabels !== undefined && r.focusLabels > 0) {
-      items.push(`${num(r.focusLabels)} of the ${num(story.n)} calls come from builds made to fail, so failures are far more common here than in real traffic.`)
+      items.push(`${num(r.focusLabels)} of the ${num(story.n)} verdicts come from builds made to fail, so failures are far more common here than in real traffic.`)
     }
     const perRule = new Map<string, number>()
     for (const i of r.items) perRule.set(i.criterion, (perRule.get(i.criterion) ?? 0) + 1)
     if (perRule.size > 0) {
       const counts = [...perRule.values()]
       const of = rules > 0 ? ` of the ${num(rules)}` : ''
-      items.push(`The calls cover ${num(perRule.size)}${of} rules, ${num(Math.min(...counts))} to ${num(Math.max(...counts))} per rule, so a rate for any one rule would be rough.`)
+      items.push(`The verdicts cover ${num(perRule.size)}${of} rules, ${num(Math.min(...counts))} to ${num(Math.max(...counts))} per rule, so a rate for any one rule would be rough.`)
     }
   }
   if (items.length === 0) return ''
@@ -454,7 +454,7 @@ export function renderSummaryPage(input: SummaryInput): string {
   const conversations = new Set((input.latest?.report.items ?? []).map(i => runOf(i.id))).size
   const rules = ruleCount(input.rubrics)
   const title = story && story.n > 0 ? `An AI judge, checked against an expert | blueprint-evals` : 'blueprint-evals demo'
-  const description = story && story.n > 0 ? `An AI judge agreed with a human expert on ${story.overall.agreed} of ${story.n} calls.` : 'A read-only demo of blueprint-evals.'
+  const description = story && story.n > 0 ? `An AI judge agreed with a human expert on ${story.overall.agreed} of ${story.n} verdicts.` : 'A read-only demo of blueprint-evals.'
   return `<!doctype html>
 <html lang="en">
 <head>

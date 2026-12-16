@@ -284,7 +284,7 @@ describe('exportStaticDemo', () => {
     expect(result.history.every(p => p.n > 0)).toBe(true)
     const summary = readFileSync(join(options.out, 'index.html'), 'utf8')
     const m = seeded.calibration.report.metrics
-    expect(summary).toContain(`An AI judge agreed with a human expert on ${m.confusion.tp + m.confusion.tn} of ${m.n} calls`)
+    expect(summary).toContain(`An AI judge agreed with a human expert on ${m.confusion.tp + m.confusion.tn} of ${m.n} verdicts`)
     expect(summary).not.toContain('v99')
     expect(summary).toContain(`href="${EXPLORE_DIR}/"`)
     // Both pages ask search engines to stay away.
