@@ -3,7 +3,7 @@ import type {
   CalibrationActionResponse, CalibrationActionsResponse, CalibrationResponse,
   FindingsResponse, FindingsSummaryPreviewResponse, FindingsSummaryRequest, FindingsSummaryResponse, FindingsSummaryStartRequest, HealthResponse, LabelRequest, LabelResponse, LabelsResponse, LabelSuggestionsResponse, OverviewResponse, QueueResponse, RevealResponse, ReviseRequest, RubricsResponse,
   RubricUpdateRequest, RubricUpdateResponse, RunCancelResponse, RunPreviewResponse, RunRequest, RunResponse, RunsResponse, RunStartRequest, RunStartResponse, RunStatusResponse,
-  ScenariosResponse, SuiteResponse, SuitesResponse,
+  ScenariosResponse, SuiteResponse, SuitesResponse, NoteRequest, NoteResponse, NoteReviseRequest, NotesResponse, ReadQueueResponse, ReadSource,
 } from '../../../src/ui/api-types'
 import { isStaticDemo } from '../lib/demo'
 import { ApiFailure } from './failure'
@@ -129,6 +129,11 @@ export const api = {
   findingsMarkdown: (q: FindingsSummaryRequest = {}) => requestText(`/api/findings.md${qs({ ...q })}`),
   findingsSummaryPreview: (body: FindingsSummaryRequest) => post<FindingsSummaryPreviewResponse>('/api/findings/summary/preview', body),
   findingsSummary: (body: FindingsSummaryStartRequest) => post<FindingsSummaryResponse>('/api/findings/summary', body),
+  readQueue: (q: { source: ReadSource; includeTest: boolean; limit?: number }) =>
+    get<ReadQueueResponse>(`/api/read-queue${qs({ source: q.source, includeTest: q.includeTest ? 'true' : undefined, limit: q.limit })}`),
+  notes: (runId?: string) => get<NotesResponse>(`/api/notes${qs({ runId })}`),
+  postNote: (body: NoteRequest) => post<NoteResponse>('/api/notes', body),
+  reviseNote: (noteId: string, body: NoteReviseRequest) => post<NoteResponse>(`/api/notes/${encodeURIComponent(noteId)}/revise`, body),
 }
 
 /** A sentence for an error, for the places that only show one. */

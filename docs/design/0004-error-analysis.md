@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| Status | Building: phases 1 and 2 first |
+| Status | Phase 1 (notes, the read queue, the Read page) built. Phases 2 to 5 not built yet |
 | Date | 2026-11-26 |
 | Builds on | [0002](0002-judge-methodology.md) (labels, splits, Part C), [0003](0003-ui-and-api.md) (the local web UI and its API) |
 
@@ -211,3 +211,37 @@ first (rubric v8), so reading starts on the good build after phases 1 and 2.
    broken-build runs are labeled, then read about 50 random conversations from
    the good build before final calibration, in case reading reveals a criterion
    the rubric is missing.
+
+## As built
+
+### Phase 1: notes
+
+Built as designed, with these differences:
+
+- **Deleting a note** appends a revision with `deleted: true` (its text kept),
+  a field the storage sketch above did not name. A revision's id is
+  `<noteId>~r<n>`, as for labels, and failure modes refer to the first id
+  (`noteId`), so an edit never breaks a mode.
+- **Atomic writes on an append-only file.** Each write replaces
+  `notes.jsonl` in one atomic rename with its old text plus the new line. Nothing
+  already in the file changes, and a reader never sees half a line.
+- **One sampling per conversation.** `sampledBy` is decided by the server: a
+  conversation that already has a note keeps the sampling of its first note, so
+  it is never counted in two groups. A note says it came from the flagged queue
+  only if the run really is flagged (judge or check failed, or the run errored).
+  The random queue is every saved conversation in a seeded order that takes one
+  from each scenario in turn, so early reads cover the scenarios evenly.
+- **Clean marks and notes do not mix.** A conversation with notes cannot be
+  marked clean, and one marked clean takes no note until the mark is deleted
+  (409 `note_conflict`).
+- **The reveal** uses the existing `GET /api/runs/:runId`; the page calls it
+  only after the conversation has a note or a clean mark, when the person moves
+  on, and only when "Show me what the judge and the checks said" is on. There is
+  no separate reveal endpoint. The read queue itself is blind (tested).
+- **Keys.** Enter saves a note, Shift+Enter is a new line, Ctrl+Enter saves and
+  moves on, Esc leaves the note box so C (nothing wrong) and N (next) work. N
+  with nothing written skips the conversation, which stays unread.
+- **"Chosen" notes** (from a run page) have no button yet. The API records a
+  note sent without a `source` as chosen, so a run-page button is a small
+  addition later.
+

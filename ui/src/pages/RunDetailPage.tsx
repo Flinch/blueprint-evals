@@ -232,6 +232,35 @@ function countBy(graders: GraderResult[]) {
   return c
 }
 
+/**
+ * What the graders said about a run: the goal check, the rubric criteria and the
+ * checks, without the transcript. The Read page shows it after a conversation
+ * has been read, so the person can see what the rubric missed.
+ */
+export function RunVerdicts({ result, onCite }: { result: RunResult; onCite(index: number): void }) {
+  const rubric = result.graders.filter(g => graderKind(g) === 'rubric')
+  const goal = result.graders.filter(g => graderKind(g) === 'goal')
+  const checks = result.graders.filter(g => graderKind(g) === 'check')
+  return (
+    <div className="stack">
+      {goal.length > 0 ? (
+        <div className="stack-sm">
+          <h3 className="sub-title">Goal check</h3>
+          {goal.map((g, i) => <GoalBlock key={i} g={g} goalAchieved={result.goalAchieved} onCite={onCite} />)}
+        </div>
+      ) : null}
+      <div className="stack-sm">
+        <h3 className="sub-title">Rubric criteria</h3>
+        {rubric.length === 0 ? <p className="small muted">No judge graded this run.</p> : rubric.map((g, i) => <RubricBlock key={i} g={g} onCite={onCite} />)}
+      </div>
+      <div className="stack-sm">
+        <h3 className="sub-title">Checks</h3>
+        {checks.length === 0 ? <p className="small muted">This scenario defines no checks.</p> : <div className="verdict-list">{checks.map((g, i) => <CheckItem key={i} g={g} onCite={onCite} />)}</div>}
+      </div>
+    </div>
+  )
+}
+
 // -------------------------------------------------------------------- page
 
 export function RunDetail({ result, suiteId, conversationDate }: { result: RunResult; suiteId?: string; conversationDate?: string | null }) {

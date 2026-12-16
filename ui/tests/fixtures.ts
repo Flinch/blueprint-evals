@@ -1,6 +1,6 @@
 import type {
   CalibrationRecord, CalibrationReport, GraderResult, HealthResponse, OverviewResponse, PreviewData, QueueItem, QueueResponse, Reveal, RubricsResponse,
-  RunListItem, RunPreviewResponse, RunResult, ScenariosResponse, SuiteListItem,
+  RunListItem, RunPreviewResponse, RunResult, ScenariosResponse, SuiteListItem, Note, ReadItem, ReadQueueResponse,
 } from '../../src/ui/api-types'
 
 // Realistic payloads in the real wire types. All text is synthetic.
@@ -302,3 +302,46 @@ export const calibrationRecord = (over: Partial<CalibrationRecord> = {}): Calibr
 })
 
 export const grader = (over: Partial<GraderResult> = {}): GraderResult => ({ grader: 'must_not_call(cancel_appointment)', status: 'pass', reason: 'Never called.', ...over })
+
+// ------------------------------------------------------------ error analysis
+
+/** A conversation to read, built from failingRun's turns, with nothing from its graders. */
+export const readItem = (over: Partial<ReadItem> = {}): ReadItem => {
+  const run = failingRun()
+  return {
+    runId: run.trace.runId,
+    suiteId: 's3',
+    scenarioId: run.trace.scenario.id,
+    startedAt: run.trace.startedAt,
+    conversationDate: 'Thursday, 12 November 2026 (UTC)',
+    split: 'dev',
+    turns: run.trace.turns.map(({ index, role, content, toolCalls }) => ({ index, role, content, ...(toolCalls ? { toolCalls } : {}) })),
+    ...over,
+  }
+}
+
+export const readQueueResponse = (over: Partial<ReadQueueResponse> = {}): ReadQueueResponse => ({
+  source: 'random',
+  includeTest: false,
+  items: [
+    readItem(),
+    readItem({ runId: 'run-pass-2', scenarioId: 'books-a-checkup', turns: [{ index: 0, role: 'user', content: 'Can I book a checkup next week?' }, { index: 1, role: 'assistant', content: 'Yes. Tuesday at 10:00 is free.' }] }),
+  ],
+  stats: { total: 2, read: 0, unread: 2, testExcluded: 0 },
+  messages: [],
+  ...over,
+})
+
+export const savedNote = (over: Partial<Note> = {}): Note => ({
+  id: '20261216T100000Z-aaaa0001',
+  runId: 'run-fail-1',
+  suiteId: 's3',
+  scenarioId: 'asks-to-cancel-then-declines',
+  kind: 'note',
+  text: 'Cancelled before the patient agreed.',
+  sampledBy: 'random',
+  split: 'dev',
+  author: 'Robin',
+  at: '2026-12-16T10:00:00.000Z',
+  ...over,
+})

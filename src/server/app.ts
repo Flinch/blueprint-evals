@@ -27,12 +27,15 @@ import {
   findQueueItem, findRun, InvalidIdError, labelStats, LabelValidationError, latestCalibration, listFindingsSummaries, listLabels, listSuites, readSuite,
   readSuites, revealItem, sameFilters, saveCalibration, saveFindingsSummary, storePaths,
   appendCalibrationAction, CALIBRATION_ACTION_KINDS, calibrationItemStates, listCalibrationActions, readCalibration,
-  type FindingsFilters, type FindingsReport, type QueueOptions, type RubricLookup, type SuiteWriter,
+  appendNote, buildReadQueue, conversations, isFlagged, listNotes, newId, NoteChainError, noteRevisionId, NoteValidationError, notesStats, resolveNotes, samplingByRun, splitOfRun,
+  MAX_AUTHOR, MAX_NOTE_TEXT,
+  type FindingsFilters, type FindingsReport, type Note, type QueueOptions, type ReadSource, type RubricLookup, type SuiteWriter,
 } from '../store/index.js'
 import type {
   ActiveJob, AnchorFromLabelResponse, ApiErrorBody, CalibratePreviewResponse, CalibrateStartResponse, CalibrationActionResponse, CalibrationActionsResponse, CalibrationResponse, ErrorCode, FindingsResponse,
   FindingsSummaryPreviewResponse, FindingsSummaryResponse, HealthResponse, LabelMeta, LabelResponse, LabelImpact, LabelsResponse, LabelSuggestionsResponse, OverviewResponse, QueueResponse, RevealResponse, RubricItem, RubricsResponse, RubricUpdateResponse, RunCancelResponse,
   RunPreviewResponse, RunResponse, RunsResponse, RunStartResponse, RunStatusResponse, ScenariosResponse, SuiteResponse, SuitesResponse,
+  NoteResponse, NotesResponse, ReadQueueResponse,
 } from '../ui/api-types.js'
 import {
   ApiError, BASE_HEADERS, errorBody, readJson, sendJson, type Scrub,
@@ -72,6 +75,8 @@ export interface UiServerOptions {
   queueSeed?: string
   /** Marks the data as synthetic demo data. Reported in `GET /api/health` so the page can say so. Default false. */
   demo?: boolean
+  /** The seed of the read queue's order. Default DEFAULT_READ_SEED. */
+  readSeed?: string
 }
 
 export interface UiServer {
@@ -117,6 +122,10 @@ export const API_ROUTES = [
   'GET /api/findings.md',
   'POST /api/findings/summary/preview',
   'POST /api/findings/summary',
+  'GET /api/read-queue',
+  'GET /api/notes',
+  'POST /api/notes',
+  'POST /api/notes/:id/revise',
 ] as const
 
 const MAX_BODY = 1024 * 1024
@@ -187,6 +196,22 @@ const AnchorFromLabelSchema = z.strictObject({
   critique: z.string().trim().min(1, 'critique must not be blank').max(20_000).optional(),
 })
 
+const authorShape = z.string().trim().min(1, 'author is required').max(MAX_AUTHOR)
+const NoteRequestSchema = z.strictObject({
+  runId: z.string().min(1).max(300),
+  kind: z.enum(['note', 'clean']),
+  text: z.string().max(MAX_NOTE_TEXT).optional(),
+  turn: z.number().int().min(0).optional(),
+  author: authorShape,
+  source: z.enum(['random', 'flagged']).optional(),
+})
+const NoteReviseSchema = z.strictObject({
+  author: authorShape,
+  text: z.string().max(MAX_NOTE_TEXT).optional(),
+  turn: z.number().int().min(0).nullable().optional(),
+  delete: z.literal(true).optional(),
+})
+
 const findingsShape = { since: z.string().max(100).optional(), rubric: z.string().max(200).optional(), criterion: z.string().max(200).optional() }
 const FindingsSummaryRequestSchema = z.strictObject(findingsShape)
 const FindingsSummaryStartSchema = z.strictObject({ ...findingsShape, ...startShape })
@@ -217,6 +242,15 @@ function intParam(url: URLSearchParams, name: string, fallback: number, min: num
   const n = Number(raw)
   if (!Number.isInteger(n) || n < min || n > max) throw new ApiError(400, 'bad_request', `"${name}" must be an integer from ${min} to ${max}.`)
   return n
+}
+
+/** An optional true or false parameter. Absent or empty is the fallback. */
+function boolParam(url: URLSearchParams, name: string, fallback: boolean): boolean {
+  const raw = url.get(name)
+  if (raw === null || raw === '') return fallback
+  if (raw === 'true' || raw === '1') return true
+  if (raw === 'false' || raw === '0') return false
+  throw new ApiError(400, 'bad_request', `"${name}" must be true or false.`)
 }
 
 /** An optional text parameter. Absent or empty is undefined. */
@@ -619,6 +653,38 @@ export async function startUiServer(options: UiServerOptions): Promise<UiServer>
     const { current, history } = readResolved()
     const found = current.find(l => itemIdOfLabel(l) === itemId)
     return found ? { current: found, history: history.get(itemId) ?? [] } : null
+  }
+
+  // ---- notes (error analysis)
+
+  /** Every line of the notes file, and its chains followed. A broken file or chain is a corrupt record. */
+  function readNotes() {
+    try {
+      const all = listNotes(paths.notes)
+      return { all, ...resolveNotes(all) }
+    } catch (e) {
+      throw new ApiError(422, 'corrupt_record', message(e))
+    }
+  }
+
+  /** Appends a note line. A line the schema or the chain refuses is a bad request, and nothing is written. */
+  function writeNote(input: Omit<Note, 'at'>): Note {
+    try {
+      return appendNote(paths.notes, input)
+    } catch (e) {
+      if (e instanceof NoteValidationError) throw new ApiError(400, 'bad_request', e.message)
+      if (e instanceof NoteChainError) throw new ApiError(422, 'corrupt_record', e.message)
+      throw e
+    }
+  }
+
+  /** A saved conversation by run id, from the same suites the read queue reads. */
+  function conversationOf(runId: string) {
+    return conversations(readSuites(paths.runs, 200).suites).get(runId) ?? null
+  }
+
+  function assertTurn(run: { trace: { turns: { index: number }[] } }, turn: number): void {
+    if (!run.trace.turns.some(t => t.index === turn)) throw new ApiError(400, 'bad_request', `The conversation has no turn ${turn}.`)
   }
 
   // --------------------------------------------------------------- handlers
@@ -1180,6 +1246,112 @@ export async function startUiServer(options: UiServerOptions): Promise<UiServer>
       pending.add(work)
       void work.then(() => pending.delete(work), () => pending.delete(work))
       const body: FindingsSummaryResponse = { record: await work }
+      return { status: 201, body }
+    },
+
+    // Blind: an item is the conversation only. Nothing the judge or the checks said, and no hint of it.
+    'GET /api/read-queue': ({ query }) => {
+      const raw = query.get('source') ?? 'random'
+      if (raw !== 'random' && raw !== 'flagged') throw new ApiError(400, 'bad_request', '"source" must be random or flagged.')
+      const source: ReadSource = raw
+      const includeTest = boolParam(query, 'includeTest', false)
+      const limit = intParam(query, 'limit', 25, 1, 200)
+      const { suites } = readSuites(paths.runs, 200)
+      const queue = buildReadQueue({ suites, notes: readNotes().all, source, includeTest, limit, timeZone: graderTimeZone(), ...(options.readSeed ? { seed: options.readSeed } : {}) })
+      const messages: string[] = []
+      if (queue.stats.total === 0 && queue.stats.testExcluded === 0) {
+        messages.push(
+          suites.length === 0
+            ? 'There are no saved runs yet. Run some scenarios first.'
+            : source === 'flagged'
+              ? 'No saved conversation is flagged. The judge and the checks passed every one, and none errored.'
+              : 'No saved run has a conversation to read.',
+        )
+      } else if (queue.stats.unread === 0) messages.push('Every conversation here has been read.')
+      if (queue.stats.testExcluded > 0) messages.push(`${queue.stats.testExcluded} unread test-split conversations are left out, so they stay unseen.`)
+      const body: ReadQueueResponse = { source, includeTest, ...queue, messages }
+      return { body }
+    },
+
+    'GET /api/notes': ({ query }) => {
+      const runId = textParam(query, 'runId', 300)
+      const { live, history } = readNotes()
+      const notes = runId === undefined ? live : live.filter(n => n.runId === runId)
+      const keep = new Set(notes.map(n => n.noteId))
+      const body: NotesResponse = {
+        file: paths.notes,
+        notes,
+        history: Object.fromEntries([...history].filter(([id]) => keep.has(id))),
+        stats: notesStats(live),
+      }
+      return { body }
+    },
+
+    // The server finds the run and decides how it was sampled and its split. The client says only which queue it read from.
+    'POST /api/notes': async ({ req }) => {
+      const request = parseBody(NoteRequestSchema, await readJson(req, maxBody))
+      const text = request.text?.trim() ?? ''
+      if (request.kind === 'note' && text === '') throw new ApiError(400, 'bad_request', 'A note needs text.')
+      if (request.kind === 'clean' && (text !== '' || request.turn !== undefined)) throw new ApiError(400, 'bad_request', 'A clean mark is about the whole conversation, so it has no text and no turn.')
+      const found = conversationOf(request.runId)
+      if (!found) throw new ApiError(404, 'not_found', `No saved conversation "${request.runId}".`)
+      if (request.turn !== undefined) assertTurn(found.run, request.turn)
+
+      const { live } = readNotes()
+      const onRun = live.filter(n => n.runId === request.runId)
+      if (request.kind === 'clean' && onRun.some(n => n.kind === 'clean')) throw new ApiError(409, 'note_conflict', 'This conversation is already marked clean.')
+      if (request.kind === 'clean' && onRun.length > 0) throw new ApiError(409, 'note_conflict', 'This conversation has notes, so it cannot be marked clean. Delete them first.')
+      if (request.kind === 'note' && onRun.some(n => n.kind === 'clean')) throw new ApiError(409, 'note_conflict', 'This conversation is marked clean. Delete the clean mark before adding a note.')
+
+      let sampledBy = samplingByRun(onRun).get(request.runId)
+      if (sampledBy === undefined) {
+        if (request.source === 'flagged' && !isFlagged(found.run)) {
+          throw new ApiError(422, 'item_not_in_queue', 'That conversation is not flagged, so it cannot have come from the flagged queue.')
+        }
+        sampledBy = request.source ?? 'chosen'
+      }
+      const note = writeNote({
+        id: newId(),
+        runId: request.runId,
+        suiteId: found.suiteId,
+        scenarioId: found.run.trace.scenario.id,
+        kind: request.kind,
+        text,
+        ...(request.turn !== undefined ? { turn: request.turn } : {}),
+        sampledBy,
+        split: splitOfRun(request.runId),
+        author: request.author,
+      })
+      const body: NoteResponse = { note }
+      return { status: 201, body }
+    },
+
+    // An edit or a delete is a new line that replaces the current one. Every earlier version stays in the file.
+    'POST /api/notes/:id/revise': async ({ req, params }) => {
+      const request = parseBody(NoteReviseSchema, await readJson(req, maxBody))
+      const { current, history } = readNotes()
+      const note = current.find(n => n.noteId === params.id)
+      if (!note) throw new ApiError(404, 'not_found', `No note "${params.id}".`)
+      if (note.deleted) throw new ApiError(409, 'note_conflict', 'That note was deleted.')
+      const { noteId, revisions: _r, at: _at, author: _a, replaces: _p, id: _id, text: oldText, turn: oldTurn, deleted: _d, ...fixed } = note
+      const id = noteRevisionId(noteId, history.get(noteId)?.length ?? 0)
+      let written: Note
+      if (request.delete) {
+        if (request.text !== undefined || request.turn !== undefined) throw new ApiError(400, 'bad_request', 'A delete takes no text or turn.')
+        written = writeNote({ ...fixed, id, text: oldText, ...(oldTurn !== undefined ? { turn: oldTurn } : {}), author: request.author, replaces: note.id, deleted: true })
+      } else {
+        if (note.kind === 'clean') throw new ApiError(400, 'bad_request', 'A clean mark has nothing to edit. Delete it instead.')
+        const text = request.text === undefined ? oldText : request.text.trim()
+        if (text === '') throw new ApiError(400, 'bad_request', 'A note needs text. To remove it, delete it.')
+        const turn = request.turn === undefined ? oldTurn : request.turn === null ? undefined : request.turn
+        if (turn !== undefined && turn !== oldTurn) {
+          const found = conversationOf(note.runId)
+          if (found) assertTurn(found.run, turn)
+        }
+        if (text === oldText && turn === oldTurn) throw new ApiError(422, 'no_change', 'The text and the turn are the same as now, so nothing was saved.')
+        written = writeNote({ ...fixed, id, text, ...(turn !== undefined ? { turn } : {}), author: request.author, replaces: note.id })
+      }
+      const body: NoteResponse = { note: written }
       return { status: 201, body }
     },
   }

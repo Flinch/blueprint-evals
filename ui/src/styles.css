@@ -498,3 +498,18 @@ a.run-row:hover, .run-row:hover { background: var(--card2); }
 .start-here-list li { border: 1px solid var(--border); background: var(--card2); padding: 0.9rem 1rem; min-width: 0; }
 .start-here-list a { font-weight: 600; }
 .start-here-list p { margin: 0.4rem 0 0; font-size: 0.86rem; color: var(--light); }
+
+/* ------------------------------------------------------------ Read page */
+.read-turn { display: flex; flex-direction: column; min-width: 0; cursor: pointer; }
+.read-turn.user { align-self: flex-start; align-items: flex-start; max-width: 82%; }
+.read-turn.assistant { align-self: flex-end; align-items: flex-end; max-width: 82%; }
+.read-turn.tool { align-self: center; max-width: 92%; }
+.read-turn .turn { max-width: 100%; align-self: auto; }
+.read-turn.selected .bubble { outline: 2px solid var(--accent); outline-offset: 2px; }
+.turn-pick { background: none; border: none; padding: 0.15rem 0; margin-top: 0.15rem; font-size: 0.72rem; color: var(--muted); cursor: pointer; font-family: inherit; }
+.turn-pick:hover, .turn-pick:focus-visible { color: var(--accent-text); }
+.turn-pick[aria-pressed="true"] { color: var(--accent-text); font-weight: 600; }
+.note-input { min-height: 64px; }
+.note-list { list-style: none; display: flex; flex-direction: column; gap: 0.5rem; }
+.note-row { border: 1px solid var(--border); background: var(--card2); padding: 0.6rem 0.8rem; }
+.note-text { white-space: pre-wrap; overflow-wrap: anywhere; font-size: 0.9rem; color: var(--light); }

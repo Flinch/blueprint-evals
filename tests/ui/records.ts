@@ -1,5 +1,5 @@
 import { join } from 'node:path'
-import { createSuiteWriter, storePaths, type SuiteRecord } from '../../src/store/index.js'
+import { createSuiteWriter, splitOfRun, storePaths, type SuiteRecord } from '../../src/store/index.js'
 import type { CriterionResult, CriterionVerdict, GraderResult, RunResult, RunStatus, ToolCall } from '../../src/index.js'
 import { makeTrace } from '../helpers.js'
 
@@ -75,4 +75,16 @@ export function saveSuite(workdir: string, runs: RunSpec[], opts: { startedAt?: 
     writer.onEvent({ type: 'run:end', runId: result.trace.runId, result })
   }
   return writer.finish({ endedAt: new Date(opts.startedAt ?? '2026-11-12T10:00:00.000Z') })
+}
+
+/** A run id that lands in the given split (splits are a hash of the run id), so a test can rely on it. */
+export function runIdIn(split: 'train' | 'dev' | 'test', prefix = 'run'): string {
+  for (let i = 0; ; i++) if (splitOfRun(`${prefix}-${i}`) === split) return `${prefix}-${i}`
+}
+
+/** `n` run ids outside the test split. */
+export function nonTestRunIds(n: number, prefix = 'run'): string[] {
+  const out: string[] = []
+  for (let i = 0; out.length < n; i++) if (splitOfRun(`${prefix}-${i}`) !== 'test') out.push(`${prefix}-${i}`)
+  return out
 }
