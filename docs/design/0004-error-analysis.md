@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| Status | Phase 1 (notes, the read queue, the Read page) built. Phases 2 to 5 not built yet |
+| Status | Phases 1 (notes, the read queue, the Read page) and 2 (failure modes and their page) built. Phases 3 to 5 not built yet |
 | Date | 2026-11-26 |
 | Builds on | [0002](0002-judge-methodology.md) (labels, splits, Part C), [0003](0003-ui-and-api.md) (the local web UI and its API) |
 
@@ -244,4 +244,36 @@ Built as designed, with these differences:
 - **"Chosen" notes** (from a run page) have no button yet. The API records a
   note sent without a `source` as chosen, so a run-page button is a small
   addition later.
+
+### Phase 2: failure modes
+
+Built as designed, with these differences:
+
+- **The "new modes per 10 conversations read" chart is on the Failure modes
+  page**, next to the modes it counts, instead of on the Read page. It takes
+  every conversation read (random, flagged and chosen) in the order each was
+  first read, and a mode counts as new in the batch that holds its first
+  conversation. It is worked out from the modes as they are now, so merging two
+  modes lowers the earlier count. After three complete batches in a row with
+  no new mode the page says reading can probably stop, and asks for the
+  ungrouped notes to be grouped first when there are any.
+- **Shares** are conversations, not notes: a mode's share is the conversations
+  it appears in out of every conversation read at random, with the Wilson
+  interval calibration uses. A conversation counts in one group only (the
+  sampling of its first note, see phase 1). Flagged and chosen counts are shown
+  apart and never enter a share.
+- **PATCH** takes a name, a description and notes to add or remove. Status and
+  `testedBy` are in the file format but PATCH refuses them until phase 3 turns
+  a mode into a test, so they are not half built.
+- **Merge** moves every note of one mode into the other and removes the first.
+  The target keeps its name and status, and takes the merged mode's
+  description when it has none. The removed mode is not kept: its notes are.
+- **Deleted notes** stay listed in a mode's `noteIds` (nothing is lost if the
+  delete is a mistake) but are left out of every count and list.
+- **Near-duplicate names** are shown side by side, with a merge button each
+  way. Two names look alike when, after dropping small and generic words
+  ("the", "issue", "wrong", "bad") and a plural "s", at least half their words
+  are shared. It is a cheap heuristic and calls no model.
+- **Breakdowns by scenario, persona and build, and the trend across suites**,
+  are phase 4, so the page has neither yet.
 

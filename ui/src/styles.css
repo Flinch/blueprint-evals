@@ -513,3 +513,11 @@ a.run-row:hover, .run-row:hover { background: var(--card2); }
 .note-list { list-style: none; display: flex; flex-direction: column; gap: 0.5rem; }
 .note-row { border: 1px solid var(--border); background: var(--card2); padding: 0.6rem 0.8rem; }
 .note-text { white-space: pre-wrap; overflow-wrap: anywhere; font-size: 0.9rem; color: var(--light); }
+
+/* --------------------------------------------------- Failure modes page */
+.chart .bar-new { fill: var(--accent); }
+.chart .bar-new.partial { opacity: 0.45; }
+.group-bar { border-top: 1px solid var(--border); padding-top: 0.8rem; }
+.modes-grid { align-items: start; }
+.similar-pair { gap: 0.6rem; }
+@media (max-width: 900px) { .modes-grid { grid-template-columns: minmax(0, 1fr); } }

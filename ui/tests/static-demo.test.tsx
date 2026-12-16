@@ -42,7 +42,7 @@ describe('snapshot file names', () => {
   it('has no file for the endpoints the demo leaves out', () => {
     for (const p of [
       '/api/queue?limit=200', '/api/labels/x:y/reveal', '/api/labels/suggestions?criterion=a', '/api/run/status', '/api/run/events', '/api/nope', '/api/runs/a/b',
-      '/api/read-queue?source=random', '/api/notes', '/api/notes?runId=r1',
+      '/api/read-queue?source=random', '/api/notes', '/api/notes?runId=r1', '/api/failure-modes',
     ]) {
       expect(snapshotFile(p), p).toBeNull()
     }
@@ -174,10 +174,10 @@ describe('the static client', () => {
 
 describe('the menu', () => {
   it('is unchanged in the normal build', () => {
-    expect(navItems(false).map(n => n.label)).toEqual(['Overview', 'Runs', 'Run scenarios', 'Read', 'Classify', 'Findings', 'Calibration', 'Scenarios'])
+    expect(navItems(false).map(n => n.label)).toEqual(['Overview', 'Runs', 'Run scenarios', 'Read', 'Failure modes', 'Classify', 'Findings', 'Calibration', 'Scenarios'])
   })
 
-  it('drops Run scenarios and Read in the demo and points Labels at the label list', () => {
+  it('drops Run scenarios, Read and Failure modes in the demo and points Labels at the label list', () => {
     const items = navItems(true)
     expect(items.map(n => n.label)).toEqual(['Overview', 'Runs', 'Labels', 'Findings', 'Calibration', 'Scenarios'])
     expect(items.find(n => n.label === 'Labels')!.path).toBe('/classify/labels')
@@ -390,6 +390,14 @@ describe('the demo screens', () => {
     expect(await screen.findByRole('heading', { name: 'Reading is off in this demo' })).toBeInTheDocument()
     expect(screen.getByRole('link', { name: 'See the saved runs' })).toHaveAttribute('href', '#/runs')
     expect(screen.queryByLabelText('Note')).toBeNull()
+  })
+
+  it('answers the Failure modes address with a note, and asks for no modes', async () => {
+    installFiles(demoFiles())
+    renderApp('/failure-modes')
+    expect(await screen.findByRole('heading', { name: 'Failure modes are off in this demo' })).toBeInTheDocument()
+    expect(screen.getByRole('link', { name: 'See the findings' })).toHaveAttribute('href', '#/findings')
+    expect(screen.queryByLabelText('New mode')).toBeNull()
   })
 
   it('answers the Run address with a note and a way back, and nothing to start', async () => {

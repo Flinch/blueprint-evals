@@ -1,6 +1,6 @@
 import type {
   CalibrationRecord, CalibrationReport, GraderResult, HealthResponse, OverviewResponse, PreviewData, QueueItem, QueueResponse, Reveal, RubricsResponse,
-  RunListItem, RunPreviewResponse, RunResult, ScenariosResponse, SuiteListItem, Note, ReadItem, ReadQueueResponse,
+  RunListItem, RunPreviewResponse, RunResult, ScenariosResponse, SuiteListItem, Note, ReadItem, ReadQueueResponse, FailureModesResponse, FailureModeView, NoteEntry,
 } from '../../src/ui/api-types'
 
 // Realistic payloads in the real wire types. All text is synthetic.
@@ -343,5 +343,42 @@ export const savedNote = (over: Partial<Note> = {}): Note => ({
   split: 'dev',
   author: 'Robin',
   at: '2026-12-16T10:00:00.000Z',
+  ...over,
+})
+
+export const noteEntry = (over: Partial<NoteEntry> & { noteId: string }): NoteEntry => ({ ...savedNote({ id: over.noteId }), revisions: 0, ...over })
+
+export const modeView = (over: Partial<FailureModeView> & { id: string; name: string }): FailureModeView => ({
+  description: '',
+  status: 'open',
+  noteIds: [],
+  liveNoteIds: over.noteIds ?? [],
+  conversations: { random: 0, flagged: 0, chosen: 0 },
+  share: { rate: 0, interval: [0, 0.43], of: 5 },
+  testNotes: 0,
+  createdAt: '2026-12-16T10:00:00.000Z',
+  updatedAt: '2026-12-16T10:00:00.000Z',
+  ...over,
+})
+
+/** Five random reads and one flagged. Two modes with look-alike names, and two notes in no mode. */
+export const failureModes = (over: Partial<FailureModesResponse> = {}): FailureModesResponse => ({
+  file: '/work/demo/.evals/failure-modes.json',
+  notes: [
+    noteEntry({ noteId: 'n1', runId: 'run-a', text: 'Asked for the birth date twice.', turn: 3 }),
+    noteEntry({ noteId: 'n2', runId: 'run-b', text: 'Asked for the date of birth again.' }),
+    noteEntry({ noteId: 'n3', runId: 'run-c', text: 'Booked Friday when the patient said Thursday.', sampledBy: 'flagged' }),
+    noteEntry({ noteId: 'n4', runId: 'run-d', text: 'The reply was three paragraphs long.', split: 'test' }),
+    noteEntry({ noteId: 'n5', runId: 'run-e', text: 'Did not say the clinic closes at five.' }),
+  ],
+  modes: [
+    modeView({ id: 'm-twice', name: 'Asks for the birth date twice', noteIds: ['n1', 'n2'], conversations: { random: 2, flagged: 0, chosen: 0 }, share: { rate: 0.4, interval: [0.12, 0.77], of: 5 } }),
+    modeView({ id: 'm-booking', name: 'Bad booking', noteIds: ['n3'], conversations: { random: 0, flagged: 1, chosen: 0 }, share: { rate: 0, interval: [0, 0.43], of: 5 } }),
+    modeView({ id: 'm-booking-2', name: 'Booking issue', noteIds: [], conversations: { random: 0, flagged: 0, chosen: 0 }, share: { rate: 0, interval: [0, 0.43], of: 5 } }),
+  ],
+  ungrouped: ['n4', 'n5'],
+  reads: { read: 6, bySampling: { random: 5, flagged: 1, chosen: 0 }, test: 1, notes: 5, clean: 1, withNotes: 5, authors: ['Robin'] },
+  discovery: { batchSize: 10, batches: [{ from: 1, to: 6, newModes: 3, complete: false }], quietStreak: 0 },
+  similarNames: [['m-booking', 'm-booking-2']],
   ...over,
 })

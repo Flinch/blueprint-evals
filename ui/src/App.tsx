@@ -7,6 +7,7 @@ import { findingsHref, href, stripTokenFromUrl, useLocation } from './lib/router
 import { applyTheme, initialTheme, saveTheme, type Theme } from './lib/theme'
 import { CalibrationPage } from './pages/CalibrationPage'
 import { ClassifyPage } from './pages/ClassifyPage'
+import { FailureModesPage } from './pages/FailureModesPage'
 import { FindingsPage } from './pages/FindingsPage'
 import { LaunchPage } from './pages/LaunchPage'
 import { OverviewPage } from './pages/OverviewPage'
@@ -80,6 +81,7 @@ const NAV: NavItem[] = [
   { path: '/runs', label: 'Runs', match: p => p === '/runs' || p.startsWith('/runs/') },
   { path: '/launch', label: 'Run scenarios', match: p => p === '/launch' },
   { path: '/read', label: 'Read', match: p => p === '/read' },
+  { path: '/failure-modes', label: 'Failure modes', match: p => p === '/failure-modes' },
   { path: '/classify', label: 'Classify', match: p => p.startsWith('/classify') },
   { path: '/findings', label: 'Findings', match: p => p === '/findings' },
   { path: '/calibration', label: 'Calibration', match: p => p === '/calibration' },
@@ -87,12 +89,13 @@ const NAV: NavItem[] = [
 ]
 
 /** Pages that write to the server and keep nothing in the read-only demo, so its menu leaves them out. */
-const WRITE_ONLY_PAGES = new Set(['/launch', '/read'])
+const WRITE_ONLY_PAGES = new Set(['/launch', '/read', '/failure-modes'])
 
 /**
  * The menu. The read-only demo has no Run page, since running is all it does,
- * no Read page, since reading saves notes, and its Classify item opens the
- * label list: the review queue is for labelling.
+ * no Read or Failure modes page, since they work on notes the demo does not
+ * keep, and its Classify item opens the label list: the review queue is for
+ * labelling.
  */
 export function navItems(staticDemo: boolean): NavItem[] {
   if (!staticDemo) return NAV
@@ -159,6 +162,7 @@ function Shell({ health, theme, onTheme }: { health: HealthResponse; theme: Them
     }
     if (p === '/launch') return <LaunchPage />
     if (p === '/read') return <ReadPage />
+    if (p === '/failure-modes') return <FailureModesPage />
     // The demo has the label list only, so every Classify address opens it.
     if (staticDemo && (p === '/classify' || p === '/classify/labels')) return <ClassifyPage tab="labels" onTab={() => {}} />
     if (p === '/classify') {

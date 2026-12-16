@@ -28,14 +28,15 @@ import {
   readSuites, revealItem, sameFilters, saveCalibration, saveFindingsSummary, storePaths,
   appendCalibrationAction, CALIBRATION_ACTION_KINDS, calibrationItemStates, listCalibrationActions, readCalibration,
   appendNote, buildReadQueue, conversations, isFlagged, listNotes, newId, NoteChainError, noteRevisionId, NoteValidationError, notesStats, resolveNotes, samplingByRun, splitOfRun,
-  MAX_AUTHOR, MAX_NOTE_TEXT,
+  MAX_AUTHOR, MAX_NOTE_TEXT, createFailureMode, FailureModeError, failureModesReport, MAX_MODE_DESCRIPTION, MAX_MODE_NAME, mergeFailureModes, readFailureModes,
+  updateFailureMode, writeFailureModes, type FailureModesFile,
   type FindingsFilters, type FindingsReport, type Note, type QueueOptions, type ReadSource, type RubricLookup, type SuiteWriter,
 } from '../store/index.js'
 import type {
   ActiveJob, AnchorFromLabelResponse, ApiErrorBody, CalibratePreviewResponse, CalibrateStartResponse, CalibrationActionResponse, CalibrationActionsResponse, CalibrationResponse, ErrorCode, FindingsResponse,
   FindingsSummaryPreviewResponse, FindingsSummaryResponse, HealthResponse, LabelMeta, LabelResponse, LabelImpact, LabelsResponse, LabelSuggestionsResponse, OverviewResponse, QueueResponse, RevealResponse, RubricItem, RubricsResponse, RubricUpdateResponse, RunCancelResponse,
   RunPreviewResponse, RunResponse, RunsResponse, RunStartResponse, RunStatusResponse, ScenariosResponse, SuiteResponse, SuitesResponse,
-  NoteResponse, NotesResponse, ReadQueueResponse,
+  NoteResponse, NotesResponse, ReadQueueResponse, FailureModeResponse, FailureModesResponse,
 } from '../ui/api-types.js'
 import {
   ApiError, BASE_HEADERS, errorBody, readJson, sendJson, type Scrub,
@@ -126,6 +127,10 @@ export const API_ROUTES = [
   'GET /api/notes',
   'POST /api/notes',
   'POST /api/notes/:id/revise',
+  'GET /api/failure-modes',
+  'POST /api/failure-modes',
+  'PATCH /api/failure-modes/:id',
+  'POST /api/failure-modes/:id/merge',
 ] as const
 
 const MAX_BODY = 1024 * 1024
@@ -211,6 +216,22 @@ const NoteReviseSchema = z.strictObject({
   turn: z.number().int().min(0).nullable().optional(),
   delete: z.literal(true).optional(),
 })
+
+const modeNoteIds = z.array(z.string().min(1).max(200)).max(5000)
+const FailureModeCreateSchema = z.strictObject({
+  name: z.string().trim().min(1, 'a name is required').max(MAX_MODE_NAME),
+  description: z.string().max(MAX_MODE_DESCRIPTION).optional(),
+  noteIds: modeNoteIds.optional(),
+})
+const FailureModePatchSchema = z
+  .strictObject({
+    name: z.string().trim().min(1, 'a name cannot be blank').max(MAX_MODE_NAME).optional(),
+    description: z.string().max(MAX_MODE_DESCRIPTION).optional(),
+    addNoteIds: modeNoteIds.optional(),
+    removeNoteIds: modeNoteIds.optional(),
+  })
+  .refine(p => Object.keys(p).length > 0, 'send at least one of name, description, addNoteIds and removeNoteIds')
+const FailureModeMergeSchema = z.strictObject({ into: z.string().min(1).max(200) })
 
 const findingsShape = { since: z.string().max(100).optional(), rubric: z.string().max(200).optional(), criterion: z.string().max(200).optional() }
 const FindingsSummaryRequestSchema = z.strictObject(findingsShape)
@@ -685,6 +706,41 @@ export async function startUiServer(options: UiServerOptions): Promise<UiServer>
 
   function assertTurn(run: { trace: { turns: { index: number }[] } }, turn: number): void {
     if (!run.trace.turns.some(t => t.index === turn)) throw new ApiError(400, 'bad_request', `The conversation has no turn ${turn}.`)
+  }
+
+  // ---- failure modes (error analysis)
+
+  function readModes(): FailureModesFile {
+    try {
+      return readFailureModes(paths.failureModes)
+    } catch (e) {
+      throw new ApiError(422, 'corrupt_record', message(e))
+    }
+  }
+
+  /**
+   * Reads the modes and the notes, applies one edit and writes the file. All
+   * synchronous, so two requests cannot interleave. A refused edit writes nothing.
+   */
+  function editModes(apply: (data: FailureModesFile, known: (noteId: string) => boolean) => { data: FailureModesFile; mode: FailureModeResponse['mode'] }) {
+    const data = readModes()
+    const noteIds = new Set(readNotes().live.filter(n => n.kind === 'note').map(n => n.noteId))
+    let out
+    try {
+      out = apply(data, id => noteIds.has(id))
+    } catch (e) {
+      if (e instanceof FailureModeError) {
+        const status = { not_found: 404, duplicate_mode: 409, unknown_note: 422, no_change: 422, bad_request: 400 }[e.code]
+        throw new ApiError(status, e.code, e.message)
+      }
+      throw e
+    }
+    try {
+      writeFailureModes(paths.failureModes, out.data)
+    } catch (e) {
+      throw new ApiError(500, 'store_unwritable', `Cannot write ${shownPath(paths.failureModes)}: ${message(e)}`)
+    }
+    return out.mode
   }
 
   // --------------------------------------------------------------- handlers
@@ -1353,6 +1409,33 @@ export async function startUiServer(options: UiServerOptions): Promise<UiServer>
       }
       const body: NoteResponse = { note: written }
       return { status: 201, body }
+    },
+
+    'GET /api/failure-modes': () => {
+      const body: FailureModesResponse = { file: paths.failureModes, ...failureModesReport(readModes(), readNotes().all) }
+      return { body }
+    },
+
+    'POST /api/failure-modes': async ({ req }) => {
+      const request = parseBody(FailureModeCreateSchema, await readJson(req, maxBody))
+      const mode = editModes((data, known) => createFailureMode(data, request, known))
+      const body: FailureModeResponse = { mode }
+      return { status: 201, body }
+    },
+
+    'PATCH /api/failure-modes/:id': async ({ req, params }) => {
+      const request = parseBody(FailureModePatchSchema, await readJson(req, maxBody))
+      const mode = editModes((data, known) => updateFailureMode(data, params.id!, request, known))
+      const body: FailureModeResponse = { mode }
+      return { body }
+    },
+
+    // Every note of :id moves to `into`, and :id is removed. No note is lost.
+    'POST /api/failure-modes/:id/merge': async ({ req, params }) => {
+      const request = parseBody(FailureModeMergeSchema, await readJson(req, maxBody))
+      const mode = editModes(data => mergeFailureModes(data, params.id!, request.into))
+      const body: FailureModeResponse = { mode }
+      return { body }
     },
   }
 

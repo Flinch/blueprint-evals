@@ -243,6 +243,8 @@ function Reader() {
   const [problem, setProblem] = useState<string | null>(null)
   const [flash, setFlash] = useState<string | null>(null)
   const [sessionRead, setSessionRead] = useState(0)
+  // Read since the list on screen was loaded, so "unread left" stays right after a reload.
+  const [readSinceLoad, setReadSinceLoad] = useState(0)
   const [skipped, setSkipped] = useState(0)
   const [flashTurn, setFlashTurn] = useState<number | null>(null)
   const noteRef = useRef<HTMLTextAreaElement>(null)
@@ -252,6 +254,7 @@ function Reader() {
     if (queue.data && fresh) {
       setItems(queue.data.items)
       setItemsFrom(queue.data)
+      setReadSinceLoad(0)
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [queue.data])
@@ -315,6 +318,7 @@ function Reader() {
   const finish = useCallback(async (message: string) => {
     if (!current) return
     setSessionRead(n => n + 1)
+    setReadSinceLoad(n => n + 1)
     if (!revealAfter) {
       setFlash(message)
       advance()
@@ -415,7 +419,7 @@ function Reader() {
   const data: ReadQueueResponse | null = fresh ? queue.data : null
   const loadingList = !fresh || itemsFrom !== queue.data || (items.length === 0 && queue.loading)
   const reading = phase === 'reading' || phase === 'saving'
-  const unreadLeft = data ? Math.max(0, data.stats.unread - sessionRead) : null
+  const unreadLeft = data ? Math.max(0, data.stats.unread - readSinceLoad) : null
   const cleanBlocked = saved.length > 0 ? 'This conversation has notes.' : draft.trim() !== '' ? 'Save or clear the note you typed first.' : null
 
   return (
@@ -428,7 +432,7 @@ function Reader() {
       ) : !current ? (
         <div className="card">
           <EmptyState title="Nothing left to read here">
-            {data?.messages[0] ?? 'Every conversation in this queue has a note or a clean mark.'} The Failure modes page groups the notes.
+            {data?.messages[0] ?? 'Every conversation in this queue has a note or a clean mark.'} Group the notes on the Failure modes page.
           </EmptyState>
         </div>
       ) : (
