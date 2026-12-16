@@ -6,6 +6,9 @@
     "blueprint-evals tests it automatically. A simulated patient holds scripted conversations with it, and each conversation is graded."
   ],
   "userRole": "patient",
+  "assistantName": "Clinic chatbot",
+  "assistantModel": "Claude Haiku 5.5",
+  "summaryIntro": "The assistant under test is the receptionist chatbot of Maple Family Clinic. The clinic is made up and every patient is synthetic.",
   "exampleScenario": "a patient who cancels, then changes their mind",
   "exampleCheck": "did it call cancel_appointment without a yes?",
   "builds": {

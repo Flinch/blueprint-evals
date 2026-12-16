@@ -9,7 +9,7 @@ const root = join(import.meta.dirname, '..', '..')
 const walk = (d: string): string[] =>
   readdirSync(d).flatMap(n => (statSync(join(d, n)).isDirectory() ? walk(join(d, n)) : [join(d, n)]))
 
-const files = [...walk(join(root, 'ui', 'src')), join(root, 'ui', 'index.html'), join(root, 'scripts', 'seed-demo.ts'), join(root, 'scripts', 'export-static-demo.ts'), join(root, 'scripts', 'demo-tour.json'), join(root, 'docs', 'design', '0003-ui-and-api.md'), join(root, 'docs', 'demo-hosting.md')].filter(f =>
+const files = [...walk(join(root, 'ui', 'src')), join(root, 'ui', 'index.html'), join(root, 'scripts', 'seed-demo.ts'), join(root, 'scripts', 'export-static-demo.ts'), join(root, 'scripts', 'demo-summary.ts'), join(root, 'scripts', 'demo-tour.json'), join(root, 'docs', 'design', '0003-ui-and-api.md'), join(root, 'docs', 'demo-hosting.md')].filter(f =>
   /\.(tsx?|css|html|md|json)$/.test(f),
 )
 

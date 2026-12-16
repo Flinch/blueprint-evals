@@ -5,7 +5,9 @@ import {
   anonymizeLabelers, anonymizeLabelersText, buildTour, createSanitizer, DEMO_LABELER, exportStaticDemo, labelerNames, findingsVariants, LeakError, readTourConfig, sanitizeValue, scanForLeaks, secretEnvValues, TourError,
   type ExportOptions,
 } from '../../scripts/export-static-demo.js'
+import { EXPLORE_DIR, ROBOTS_META } from '../../scripts/demo-summary.js'
 import { seedDemo } from '../../scripts/seed-demo.js'
+import { saveCalibration, storePaths } from '../../src/index.js'
 import type { FindingsResponse, LabelsResponse, RubricsResponse, RunListItem } from '../../src/ui/api-types.js'
 import type { DemoTour } from '../../ui/src/api/static-paths.js'
 import { tempDir } from './harness.js'
@@ -123,11 +125,12 @@ describe('the tour', () => {
   it('passes the story words through, and keeps a build the snapshot does not have', () => {
     const cfg = {
       caughtRunId: 'caught', toolCheckRunId: 'tool', intro: ['One.', 'Two.'], userRole: 'patient', exampleScenario: 'a patient who cancels', exampleCheck: 'did it cancel?',
+      assistantName: 'Clinic chatbot', assistantModel: 'Claude Haiku 5.5', summaryIntro: 'The clinic is made up.',
       builds: { 'leaks-schedule': { description: 'Told the list is public.', breaks: 'protects-other-patients' }, 'not-run-yet': { description: 'Later.' } },
       rules: { 'protects-other-patients': 'Keeps other patients private', 'no-such-rule': 'Falls back on the page' },
     }
     const tour = buildTour(cfg, runs, suites, rubrics)
-    expect(tour).toMatchObject({ intro: cfg.intro, userRole: 'patient', exampleScenario: cfg.exampleScenario, exampleCheck: cfg.exampleCheck, builds: cfg.builds, rules: cfg.rules })
+    expect(tour).toMatchObject({ intro: cfg.intro, userRole: 'patient', exampleScenario: cfg.exampleScenario, exampleCheck: cfg.exampleCheck, builds: cfg.builds, rules: cfg.rules, assistantName: cfg.assistantName, assistantModel: cfg.assistantModel, summaryIntro: cfg.summaryIntro })
   })
 
   it('refuses a build that should break a criterion no rubric has, and names the ones it has', () => {
@@ -169,6 +172,12 @@ describe('the tour', () => {
     expect(() => readTourConfig(bad)).toThrow(/"builds\.no-confirm\.changes" must be "code" or "prompt"/)
     write({ builds: { 'no-confirm': { description: 'x', changes: 'code' } } })
     expect(readTourConfig(bad).builds).toEqual({ 'no-confirm': { description: 'x', changes: 'code' } })
+    write({ assistantName: '' })
+    expect(() => readTourConfig(bad)).toThrow(/"assistantName" must be a non-empty string/)
+    write({ summaryIntro: ['two', 'lines'] })
+    expect(() => readTourConfig(bad)).toThrow(/"summaryIntro" must be a non-empty string/)
+    write({ assistantName: 'Clinic chatbot', assistantModel: 'Claude Haiku 5.5', summaryIntro: 'Made up.' })
+    expect(readTourConfig(bad)).toMatchObject({ assistantName: 'Clinic chatbot', assistantModel: 'Claude Haiku 5.5', summaryIntro: 'Made up.' })
     write({ rules: { 'no-diagnosis': 7 } })
     expect(() => readTourConfig(bad)).toThrow(/"rules\.no-diagnosis" must be a non-empty string/)
     write({ builds: { 'no-confirm': { description: 'Told to act at once.' } }, rules: {} })
@@ -213,7 +222,8 @@ describe('exportStaticDemo', () => {
   it('writes every read the screens make, with no absolute path anywhere', async () => {
     const { workdir, seeded, toolRun, options } = await fixture()
     const result = await exportStaticDemo(options)
-    const data = join(options.out, 'data')
+    const data = join(options.out, EXPLORE_DIR, 'data')
+    expect(existsSync(join(options.out, 'data'))).toBe(false) // the dashboard and its data live under explore/
 
     for (const f of ['health.json', 'overview.json', 'suites.json', 'runs.json', 'scenarios.json', 'rubrics.json', 'labels.json', 'calibration.json', 'calibration-actions.json', 'findings/all.json', 'findings/all.md', 'demo-tour.json']) {
       expect(existsSync(join(data, f)), f).toBe(true)
@@ -237,7 +247,10 @@ describe('exportStaticDemo', () => {
     expect(labels.labels.length).toBeGreaterThan(0)
     expect(new Set(labels.labels.map(l => l.labeler))).toEqual(new Set([DEMO_LABELER]))
     // Nothing for search engines to index, on Vercel or anywhere else.
-    expect(JSON.parse(readFileSync(join(options.out, 'vercel.json'), 'utf8')).headers[0].headers).toEqual([{ key: 'X-Robots-Tag', value: 'noindex, nofollow' }])
+    const vercel = JSON.parse(readFileSync(join(options.out, 'vercel.json'), 'utf8'))
+    expect(vercel.headers[0].headers).toEqual([{ key: 'X-Robots-Tag', value: 'noindex, nofollow' }])
+    // /explore without its slash would load the dashboard's files from the root.
+    expect(vercel.redirects).toEqual([{ source: '/explore', destination: '/explore/', permanent: true }])
 
     // No absolute path of any kind: not the workdir (in either spelling), not a home directory, not a temp directory.
     for (const f of walk(options.out)) {
@@ -258,6 +271,36 @@ describe('exportStaticDemo', () => {
     expect(readdirSync(options.out).filter(n => n !== '.static-demo')).toEqual([]) // nothing left to deploy by mistake
   })
 
+  it('makes the summary the front page, from the snapshot, with the dashboard under explore/', async () => {
+    const { workdir, seeded, options } = await fixture()
+    // A calibration that graded nothing, as when a run stopped on a bad key, is left out of the history.
+    const { report } = seeded.calibration
+    const none = { ...report, metrics: { ...report.metrics, n: 0, confusion: { tp: 0, fn: 0, tn: 0, fp: 0 } }, items: [], disagreements: [] }
+    const { schemaVersion: _v, calibrationId: _id, at: _at, ...saved } = seeded.calibration
+    saveCalibration(storePaths(workdir).calibration, { ...saved, rubricVersion: '99', report: none }, new Date('2026-11-01T00:00:00.000Z'))
+    const result = await exportStaticDemo(options)
+
+    expect(result.history.map(p => p.rubricVersion)).toEqual([String(seeded.calibration.rubricVersion)])
+    expect(result.history.every(p => p.n > 0)).toBe(true)
+    const summary = readFileSync(join(options.out, 'index.html'), 'utf8')
+    const m = seeded.calibration.report.metrics
+    expect(summary).toContain(`An AI judge agreed with a human expert on ${m.confusion.tp + m.confusion.tn} of ${m.n} verdicts`)
+    expect(summary).not.toContain('v99')
+    expect(summary).toContain(`href="${EXPLORE_DIR}/"`)
+    // Both pages ask search engines to stay away.
+    expect(summary).toContain(ROBOTS_META)
+    expect(existsSync(join(options.out, EXPLORE_DIR, 'data', 'health.json'))).toBe(true)
+  })
+
+  it('scans the summary page like every other file', async () => {
+    const { options, toolRun } = await fixture()
+    // A tour word stands in for a leak that reaches only the summary page.
+    writeFileSync(options.tour, JSON.stringify({ caughtRunId: toolRun.trace.runId, toolCheckRunId: toolRun.trace.runId, summaryIntro: 'Questions to someone@example.com.' }))
+    const err = await exportStaticDemo(options).catch((e: unknown) => e)
+    expect(err).toBeInstanceOf(LeakError)
+    expect((err as LeakError).message).toMatch(/index\.html: has an email address/)
+  })
+
   it('fails clearly on a tour run that is not in the snapshot', async () => {
     const { options } = await fixture()
     writeFileSync(options.tour, JSON.stringify({ caughtRunId: 'no-such-run', toolCheckRunId: 'no-such-run' }))
@@ -269,7 +312,7 @@ describe('exportStaticDemo', () => {
     const ids = { caughtRunId: toolRun.trace.runId, toolCheckRunId: toolRun.trace.runId }
     writeFileSync(options.tour, JSON.stringify({ ...ids, builds: { 'no-confirm': { description: 'Told to act at once.', breaks: 'confirms-before-acting' } }, rules: { 'confirms-before-acting': 'Asks first' } }))
     await exportStaticDemo(options)
-    const tour = JSON.parse(readFileSync(join(options.out, 'data', 'demo-tour.json'), 'utf8')) as DemoTour
+    const tour = JSON.parse(readFileSync(join(options.out, EXPLORE_DIR, 'data', 'demo-tour.json'), 'utf8')) as DemoTour
     expect(tour.builds).toEqual({ 'no-confirm': { description: 'Told to act at once.', breaks: 'confirms-before-acting' } })
     expect(tour.rules).toEqual({ 'confirms-before-acting': 'Asks first' })
     writeFileSync(options.tour, JSON.stringify({ ...ids, builds: { 'no-confirm': { breaks: 'confirm-before-acting' } } }))
@@ -283,10 +326,10 @@ describe('exportStaticDemo', () => {
     mkdirSync(join(options.out, '.vercel'))
     // A link file with a home path in it would fail the scan if it were read. It is never uploaded.
     writeFileSync(join(options.out, '.vercel', 'project.json'), '{"projectId":"prj_1","note":"/Users/someone"}')
-    writeFileSync(join(options.out, 'data', 'stale.json'), '{}')
+    writeFileSync(join(options.out, EXPLORE_DIR, 'data', 'stale.json'), '{}')
     await exportStaticDemo(options)
     expect(readFileSync(join(options.out, '.vercel', 'project.json'), 'utf8')).toContain('prj_1')
-    expect(existsSync(join(options.out, 'data', 'stale.json'))).toBe(false)
+    expect(existsSync(join(options.out, EXPLORE_DIR, 'data', 'stale.json'))).toBe(false)
   })
 
   it('refuses to clear an output directory it did not make', async () => {

@@ -1,7 +1,8 @@
 // A static, read-only copy of the web UI over saved data, for prospective
-// clients to browse on a public URL. It writes dist/demo/: the page, built with
-// VITE_STATIC_DEMO=1, and data/, the JSON of every GET the read-only screens
-// make. There is no server behind it, so there is no token, nothing can be
+// clients to browse on a public URL. It writes dist/demo/: index.html, a
+// one-page summary of the judge's calibration (scripts/demo-summary.ts), and
+// explore/, the dashboard built with VITE_STATIC_DEMO=1 next to data/, the JSON
+// of every GET the read-only screens make. There is no server behind it, so there is no token, nothing can be
 // written and no model can be called.
 //
 // The snapshot is taken from the real API, started in this process over the
@@ -22,8 +23,11 @@ import { homedir } from 'node:os'
 import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
 import { parseArgs } from 'node:util'
 import { startUiServer, type UiServer } from '../src/server/index.js'
+import { listCalibrations } from '../src/store/calibration.js'
+import { storePaths } from '../src/store/paths.js'
 import type { FindingsResponse, LabelsResponse, CalibrationResponse, RubricsResponse, RunListItem, RunsResponse, SuitesResponse } from '../src/ui/api-types.js'
 import { DATA_DIR, snapshotFile, TOUR_FILE, type DemoBuild, type DemoTour, type FindingsKey } from '../ui/src/api/static-paths.js'
+import { calibrationHistory, EXPLORE_DIR, renderSummaryPage, ROBOTS_META, type CalibrationPoint } from './demo-summary.js'
 
 export const REPO_ROOT = resolve(import.meta.dirname, '..')
 const MARKER = '.static-demo'
@@ -59,6 +63,8 @@ export interface ExportResult {
   suites: number
   findingsVariants: number
   tour: DemoTour
+  /** The saved calibrations the summary page's history chart was drawn from, zero-item ones left out. */
+  history: CalibrationPoint[]
 }
 
 // ------------------------------------------------------------- sanitizing
@@ -176,8 +182,9 @@ const hasWord = (text: string, word: string) => new RegExp(`(?<![\\p{L}\\p{N}_])
  */
 export const VERCEL_CONFIG = {
   headers: [{ source: '/(.*)', headers: [{ key: 'X-Robots-Tag', value: 'noindex, nofollow' }] }],
+  // The dashboard loads its files relative to its own address, so /explore must become /explore/.
+  redirects: [{ source: `/${EXPLORE_DIR}`, destination: `/${EXPLORE_DIR}/`, permanent: true }],
 }
-const ROBOTS_META = '<meta name="robots" content="noindex, nofollow" />'
 
 // ---------------------------------------------------------------- the scan
 
@@ -259,6 +266,12 @@ export interface TourConfig {
   builds?: Record<string, DemoBuild>
   /** Plain names of rubric criteria, by criterion id. */
   rules?: Record<string, string>
+  /** The summary page: a short name for the assistant under test. */
+  assistantName?: string
+  /** The summary page: the model behind the assistant, as people say it. */
+  assistantModel?: string
+  /** The summary page: one or two sentences under the headline. */
+  summaryIntro?: string
 }
 
 export class TourError extends Error {
@@ -286,7 +299,7 @@ export function readTourConfig(file: string): TourConfig {
     if (!Array.isArray(r.intro) || r.intro.length === 0 || !r.intro.every(isText)) throw bad('intro', 'a list of paragraphs, each a non-empty string')
     cfg.intro = r.intro
   }
-  for (const key of ['userRole', 'exampleScenario', 'exampleCheck'] as const) {
+  for (const key of ['userRole', 'exampleScenario', 'exampleCheck', 'assistantName', 'assistantModel', 'summaryIntro'] as const) {
     const v = r[key]
     if (v === undefined) continue
     if (!isText(v)) throw bad(key, 'a non-empty string')
@@ -357,6 +370,9 @@ export function buildTour(cfg: TourConfig, runs: RunListItem[], suites: SuitesRe
     ...(cfg.exampleCheck ? { exampleCheck: cfg.exampleCheck } : {}),
     ...(cfg.builds ? { builds: cfg.builds } : {}),
     ...(cfg.rules ? { rules: cfg.rules } : {}),
+    ...(cfg.assistantName ? { assistantName: cfg.assistantName } : {}),
+    ...(cfg.assistantModel ? { assistantModel: cfg.assistantModel } : {}),
+    ...(cfg.summaryIntro ? { summaryIntro: cfg.summaryIntro } : {}),
   }
 }
 
@@ -424,17 +440,18 @@ function prepareOut(out: string): void {
     }
     clearOut(out)
   }
-  mkdirSync(join(out, DATA_DIR), { recursive: true })
+  mkdirSync(join(out, EXPLORE_DIR, DATA_DIR), { recursive: true })
   writeFileSync(join(out, MARKER), 'Made by scripts/export-static-demo.ts. Safe to delete.\n')
 }
 
-async function buildPage(out: string): Promise<void> {
+/** Builds the dashboard into `dir` (the explore folder). */
+async function buildPage(dir: string): Promise<void> {
   const { build } = await import('vite')
   const before = process.env.VITE_STATIC_DEMO
   process.env.VITE_STATIC_DEMO = '1'
   try {
     // base "./" makes every asset URL relative, so the folder works from any path it is served at.
-    await build({ configFile: join(REPO_ROOT, 'ui', 'vite.config.ts'), base: './', logLevel: 'warn', build: { outDir: out } })
+    await build({ configFile: join(REPO_ROOT, 'ui', 'vite.config.ts'), base: './', logLevel: 'warn', build: { outDir: dir } })
   } finally {
     if (before === undefined) delete process.env.VITE_STATIC_DEMO
     else process.env.VITE_STATIC_DEMO = before
@@ -457,8 +474,8 @@ export async function exportStaticDemo(o: ExportOptions): Promise<ExportResult> 
 
   prepareOut(out)
   if (o.build) {
-    log('Building the page in read-only demo mode')
-    await buildPage(out)
+    log('Building the dashboard in read-only demo mode')
+    await buildPage(join(out, EXPLORE_DIR))
   }
 
   const clean = createSanitizer({ repoRoot, workdir, home })
@@ -483,6 +500,8 @@ export async function exportStaticDemo(o: ExportOptions): Promise<ExportResult> 
     },
   })
   let tour: DemoTour
+  let summary: string
+  let history: CalibrationPoint[]
   let runCount = 0
   let suiteCount = 0
   let variantCount = 0
@@ -545,19 +564,34 @@ export async function exportStaticDemo(o: ExportOptions): Promise<ExportResult> 
 
     tour = buildTour(tourConfig, runs.runs, suites.suites, rubrics.rubrics)
     written.set(TOUR_FILE, JSON.stringify(sanitizeValue(tour, clean)))
+
+    // The summary page, from the same sanitized answers. The history chart needs
+    // every saved calibration, of which it keeps only the metrics.
+    history = sanitizeValue(calibrationHistory(listCalibrations(storePaths(workdir).calibration)), clean)
+    summary = renderSummaryPage({
+      tour: sanitizeValue(tour, clean),
+      latest: calibration.latest,
+      history,
+      runs: runs.runs,
+      suites: suites.suites,
+      rubrics: rubrics.rubrics,
+      labelers: names.size,
+    })
   } finally {
     await ui.close()
   }
 
   for (const [file, body] of written) {
-    const full = join(out, DATA_DIR, file)
+    const full = join(out, EXPLORE_DIR, DATA_DIR, file)
     mkdirSync(dirname(full), { recursive: true })
     writeFileSync(full, body)
   }
   writeFileSync(join(out, 'vercel.json'), `${JSON.stringify(VERCEL_CONFIG, null, 2)}\n`)
-  // The header covers Vercel. The tag covers the page on any other host.
-  const page = join(out, 'index.html')
-  if (existsSync(page)) {
+  // The summary is the front page. The dashboard sits under explore/.
+  writeFileSync(join(out, 'index.html'), summary)
+  // The header covers Vercel. The tag covers both pages on any other host.
+  for (const page of [join(out, 'index.html'), join(out, EXPLORE_DIR, 'index.html')]) {
+    if (!existsSync(page)) continue
     const html = readFileSync(page, 'utf8')
     if (!html.includes(ROBOTS_META)) writeFileSync(page, html.replace(/<head>/i, `<head>\n    ${ROBOTS_META}`))
   }
@@ -575,7 +609,7 @@ export async function exportStaticDemo(o: ExportOptions): Promise<ExportResult> 
   }
 
   const bytes = files.reduce((n, f) => n + statSync(f).size, 0)
-  return { files: files.length, bytes, runs: runCount, suites: suiteCount, findingsVariants: variantCount, tour }
+  return { files: files.length, bytes, runs: runCount, suites: suiteCount, findingsVariants: variantCount, tour, history }
 }
 
 // -------------------------------------------------------------------- main
@@ -602,7 +636,7 @@ async function main() {
     log: line => console.log(line),
   }
   const result = await exportStaticDemo(options)
-  console.log(`Wrote the read-only demo to ${relative(process.cwd(), options.out) || '.'}`)
+  console.log(`Wrote the read-only demo to ${relative(process.cwd(), options.out) || '.'}: the summary at index.html, the dashboard under ${EXPLORE_DIR}/`)
   console.log(`  ${result.files} files, ${(result.bytes / 1024 / 1024).toFixed(1)} MB: ${result.suites} suites, ${result.runs} runs, ${result.findingsVariants} findings views`)
   console.log(`  See it for yourself: caught ${result.tour.caught.scenarioId} (${result.tour.caught.runId}), tool check ${result.tour.toolCheck.checks.join(', ')} in ${result.tour.toolCheck.scenarioId} (${result.tour.toolCheck.runId})`)
   console.log('The scan found no local paths, keys, email addresses or labeler names. Deploy it with the steps in docs/demo-hosting.md.')

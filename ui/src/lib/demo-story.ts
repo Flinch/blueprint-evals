@@ -1,5 +1,5 @@
-import type { CalibrationRecord, FailingCriterion, RubricsResponse, RunListItem, SuiteListItem } from '../../../src/ui/api-types'
-import type { DemoTour } from '../api/static-paths'
+import type { CalibrationRecord, FailingCriterion, RubricsResponse, RunListItem, SuiteListItem } from '../../../src/ui/api-types.js'
+import type { DemoTour } from '../api/static-paths.js'
 
 // The numbers behind the demo Overview's story, as pure functions over the
 // snapshot, so each one can be tested without a page. The words that are

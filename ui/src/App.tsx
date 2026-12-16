@@ -97,7 +97,10 @@ export function navItems(staticDemo: boolean): NavItem[] {
 export function StaticDemoBanner() {
   return (
     <div className="banner banner-demo" role="note">
-      <div><strong>Read-only demo.</strong> This is blueprint-evals testing a synthetic assistant for Maple Family Clinic. Every patient is made up, and nothing here calls a model.</div>
+      <div>
+        <strong>Read-only demo.</strong> This is blueprint-evals testing a synthetic assistant for Maple Family Clinic. Every patient is made up, and nothing here calls a model.{' '}
+        <a href="../">Back to the summary</a>
+      </div>
     </div>
   )
 }
