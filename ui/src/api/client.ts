@@ -3,7 +3,8 @@ import type {
   CalibrationActionResponse, CalibrationActionsResponse, CalibrationResponse,
   FindingsResponse, FindingsSummaryPreviewResponse, FindingsSummaryRequest, FindingsSummaryResponse, FindingsSummaryStartRequest, HealthResponse, LabelRequest, LabelResponse, LabelsResponse, LabelSuggestionsResponse, OverviewResponse, QueueResponse, RevealResponse, ReviseRequest, RubricsResponse,
   RubricUpdateRequest, RubricUpdateResponse, RunCancelResponse, RunPreviewResponse, RunRequest, RunResponse, RunsResponse, RunStartRequest, RunStartResponse, RunStatusResponse,
-  ScenariosResponse, SuiteResponse, SuitesResponse,
+  ScenariosResponse, SuiteResponse, SuitesResponse, NoteRequest, NoteResponse, NoteReviseRequest, NotesResponse, ReadQueueResponse, ReadSource,
+  FailureModeCreateRequest, FailureModePatchRequest, FailureModeResponse, FailureModesResponse,
 } from '../../../src/ui/api-types'
 import { isStaticDemo } from '../lib/demo'
 import { ApiFailure } from './failure'
@@ -22,7 +23,7 @@ function isErrorBody(x: unknown): x is ApiErrorBody {
   return typeof x === 'object' && x !== null && typeof (x as ApiErrorBody).error === 'object' && (x as ApiErrorBody).error !== null
 }
 
-async function request<T>(method: 'GET' | 'POST' | 'PUT', path: string, body?: unknown, signal?: AbortSignal): Promise<T> {
+async function request<T>(method: 'GET' | 'POST' | 'PUT' | 'PATCH', path: string, body?: unknown, signal?: AbortSignal): Promise<T> {
   if (isStaticDemo()) return staticRequest<T>(method, path)
   let res: Response
   try {
@@ -81,6 +82,7 @@ async function requestText(path: string): Promise<string> {
 const get = <T>(path: string, signal?: AbortSignal) => request<T>('GET', path, undefined, signal)
 const post = <T>(path: string, body: unknown = {}) => request<T>('POST', path, body)
 const put = <T>(path: string, body: unknown) => request<T>('PUT', path, body)
+const patch = <T>(path: string, body: unknown) => request<T>('PATCH', path, body)
 
 function qs(params: Record<string, string | number | undefined | null>): string {
   const q = new URLSearchParams()
@@ -129,6 +131,15 @@ export const api = {
   findingsMarkdown: (q: FindingsSummaryRequest = {}) => requestText(`/api/findings.md${qs({ ...q })}`),
   findingsSummaryPreview: (body: FindingsSummaryRequest) => post<FindingsSummaryPreviewResponse>('/api/findings/summary/preview', body),
   findingsSummary: (body: FindingsSummaryStartRequest) => post<FindingsSummaryResponse>('/api/findings/summary', body),
+  readQueue: (q: { source: ReadSource; includeTest: boolean; limit?: number }) =>
+    get<ReadQueueResponse>(`/api/read-queue${qs({ source: q.source, includeTest: q.includeTest ? 'true' : undefined, limit: q.limit })}`),
+  notes: (runId?: string) => get<NotesResponse>(`/api/notes${qs({ runId })}`),
+  postNote: (body: NoteRequest) => post<NoteResponse>('/api/notes', body),
+  reviseNote: (noteId: string, body: NoteReviseRequest) => post<NoteResponse>(`/api/notes/${encodeURIComponent(noteId)}/revise`, body),
+  failureModes: () => get<FailureModesResponse>('/api/failure-modes'),
+  createMode: (body: FailureModeCreateRequest) => post<FailureModeResponse>('/api/failure-modes', body),
+  patchMode: (id: string, body: FailureModePatchRequest) => patch<FailureModeResponse>(`/api/failure-modes/${encodeURIComponent(id)}`, body),
+  mergeMode: (id: string, into: string) => post<FailureModeResponse>(`/api/failure-modes/${encodeURIComponent(id)}/merge`, { into }),
 }
 
 /** A sentence for an error, for the places that only show one. */

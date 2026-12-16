@@ -21,12 +21,15 @@ import type { CriterionFindings, Finding, FindingsFilters, FindingsReport, Findi
 import type {
   LabelStats, QueueItem, QueueStats, QueueReason, Reveal, QueueTurn, QueueToolCall,
 } from '../store/labels.js'
+import type { Discovery, DiscoveryBatch, FailureMode, FailureModeStatus, FailureModesReport, FailureModeView, Share } from '../store/failure-modes.js'
+import type { Note, NoteEntry, NoteSampling, NotesStats, ReadItem, ReadQueueStats, ReadSource } from '../store/notes.js'
 import type { SuiteRecord, SuiteStatus, SuiteSummary } from '../store/suites.js'
 
 export type {
-  Anchor, CalibrationAction, CalibrationActionKind, CalibrationItemState, CalibrationItemStatus, CalibrationReport, CalibrationRecord, CriterionFindings, CriterionVerdict, EnvRef, Finding, FindingsFilters, FindingsReport, FindingsSummaryRecord,
-  GraderResult, Label, LabelStats, ModelNeeds, ModelPlan, PreviewData, QueueItem, QueueReason, QueueStats, QueueToolCall, QueueTurn, Reveal, Rubric, RunResult,
-  RunStatus, Scenario, Split, SuggestedFix, SuiteRecord, SuiteStatus, SuiteSummary, Turn,
+  Anchor, CalibrationAction, CalibrationActionKind, CalibrationItemState, CalibrationItemStatus, CalibrationReport, CalibrationRecord, CriterionFindings, CriterionVerdict, Discovery, DiscoveryBatch, EnvRef,
+  FailureMode, FailureModeStatus, FailureModeView, Finding, FindingsFilters, FindingsReport, FindingsSummaryRecord, Share,
+  GraderResult, Label, LabelStats, ModelNeeds, ModelPlan, Note, NoteEntry, NoteSampling, NotesStats, PreviewData, QueueItem, QueueReason, QueueStats, QueueToolCall, QueueTurn,
+  ReadItem, ReadQueueStats, ReadSource, Reveal, Rubric, RunResult, RunStatus, Scenario, Split, SuggestedFix, SuiteRecord, SuiteStatus, SuiteSummary, Turn,
 }
 
 // ------------------------------------------------------------------- errors
@@ -66,6 +69,9 @@ export type ErrorCode =
   | 'held_out_split' //          409: an action on a disagreement in a test-split calibration
   | 'not_a_disagreement' //      422: an action on an item that is not a disagreement in that calibration
   | 'rubric_not_reworded' //     409: "I reworded the rule" while the rubric is still at the version the calibration measured
+  | 'note_conflict' //           409: a clean mark on a conversation with notes, a note on one marked clean, or a change to a deleted note
+  | 'duplicate_mode' //          409: a failure mode with that name already exists
+  | 'unknown_note' //            422: a note id that is not a saved note (a clean mark, a deleted note, or no note at all)
   | 'corrupt_record' //          422: a saved file could not be read
   | 'store_unwritable' //        500: the .evals directory, or a rubric file being edited, could not be written
   | 'internal' //               500
@@ -662,3 +668,100 @@ export interface FindingsSummaryResponse {
   /** The draft, as saved in .evals/findings/. */
   record: FindingsSummaryRecord
 }
+
+// ------------------------------------------------------------ error analysis
+// See docs/design/0004-error-analysis.md. Nothing here calls a model.
+
+/**
+ * GET /api/read-queue?source=random|flagged&includeTest=false&limit=25: the
+ * next conversations to read, blind. An item carries the conversation and
+ * nothing the judge or the checks said.
+ */
+export interface ReadQueueResponse {
+  source: ReadSource
+  includeTest: boolean
+  items: ReadItem[]
+  stats: ReadQueueStats
+  /** Why the queue is empty or short, in words, when there is a reason. */
+  messages: string[]
+}
+
+/** The body of POST /api/notes. The server finds the run and decides `sampledBy` and `split`. */
+export interface NoteRequest {
+  runId: string
+  /** `note`: something went wrong. `clean`: nothing went wrong. */
+  kind: 'note' | 'clean'
+  /** Required on a note. Left out on a clean mark. */
+  text?: string
+  /** A turn index of the run, for a note about one turn. */
+  turn?: number
+  author: string
+  /**
+   * The queue the conversation came from. Left out, the conversation was
+   * chosen by hand. A conversation that already has notes keeps the sampling
+   * of its first one.
+   */
+  source?: ReadSource
+}
+
+/** The body of POST /api/notes/:id/revise, where `:id` is the note id (the first version's id). */
+export interface NoteReviseRequest {
+  author: string
+  /** The new text. Left out, the text stays. */
+  text?: string
+  /** The new turn. Null removes it. Left out, the turn stays. */
+  turn?: number | null
+  /** Deletes the note (or clean mark). Nothing else may be sent with it. */
+  delete?: true
+}
+
+export interface NoteResponse {
+  /** The line written. */
+  note: Note
+}
+
+/** GET /api/notes?runId=: the notes and clean marks of one conversation, or of all. Deleted ones are left out. */
+export interface NotesResponse {
+  file: string
+  notes: NoteEntry[]
+  /** For each edited note, keyed by note id: the versions it superseded, oldest first. */
+  history: Record<string, Note[]>
+  /** Over every conversation, whatever `runId` is. */
+  stats: NotesStats
+}
+
+/**
+ * GET /api/failure-modes: every mode with its counts, share and interval,
+ * the notes in no mode, how many conversations have been read, and new modes
+ * per batch of conversations read. No model is called.
+ */
+export interface FailureModesResponse extends FailureModesReport {
+  file: string
+}
+
+/** The body of POST /api/failure-modes. */
+export interface FailureModeCreateRequest {
+  name: string
+  description?: string
+  /** Note ids to put in it straight away. */
+  noteIds?: string[]
+}
+
+/** The body of PATCH /api/failure-modes/:id. At least one field. */
+export interface FailureModePatchRequest {
+  name?: string
+  description?: string
+  addNoteIds?: string[]
+  removeNoteIds?: string[]
+}
+
+/** The body of POST /api/failure-modes/:id/merge: the mode to merge into. Every note moves there, and `:id` is removed. */
+export interface FailureModeMergeRequest {
+  into: string
+}
+
+export interface FailureModeResponse {
+  /** The mode as saved: the new one, the changed one, or the one merged into. */
+  mode: FailureMode
+}
+

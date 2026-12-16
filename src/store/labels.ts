@@ -306,7 +306,7 @@ function toQueueToolCalls(t: Turn): { toolCalls?: QueueToolCall[] } {
   return t.toolCalls && t.toolCalls.length > 0 ? { toolCalls: t.toolCalls.map(toQueueToolCall) } : {}
 }
 
-function toQueueTurn(t: Turn): QueueTurn {
+export function toQueueTurn(t: Turn): QueueTurn {
   return { index: t.index, role: t.role, content: t.content, ...toQueueToolCalls(t) }
 }
 

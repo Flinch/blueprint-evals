@@ -72,6 +72,8 @@ Everything lives under `<workdir>/.evals/`, where the workdir is the directory
   calibration/actions.jsonl      what the expert did about each disagreement (append-only)
   findings/<summaryId>.json      one AI draft of suggested fixes per "Suggest fixes" on the Findings page
   labels.jsonl                   human labels (the default; `evals ui --labels file` picks another)
+  notes.jsonl                    error-analysis notes and clean marks (append-only, see 0004)
+  failure-modes.json             failure modes: named groups of notes, edited as a whole (see 0004)
 ```
 
 **Suite record** (`SuiteRecord`):
@@ -116,6 +118,25 @@ summaryId, at, filters, fingerprint, findings, itemIds, model, usage, fixes,
 warnings }`. `fingerprint` is a hash of the findings the draft was written from,
 so the page can tell when the findings have changed since. The id is a
 timestamp like a suite id.
+
+**Notes** (`Note`), one JSON object per line of `notes.jsonl`: `{ id, runId,
+suiteId, scenarioId, kind, text, turn?, sampledBy, split, author, at,
+replaces?, deleted? }`. `kind` is `note` (something went wrong) or `clean`
+(read, nothing wrong). `sampledBy` is `random`, `flagged` or `chosen`, decided
+by the server; `split` is the conversation's split, from its run id. An edit or a
+delete is a new line with `replaces` set to the line it supersedes and an id of
+`<noteId>~r<n>`; a delete also has `deleted: true` and keeps the text. Each
+write replaces the file atomically with its old text plus the new line, so
+nothing already in it changes and a reader never sees half a line. See
+[0004](0004-error-analysis.md).
+
+**Failure modes** (`FailureMode`), in `failure-modes.json`: `{ modes: [{ id,
+name, description, status, noteIds, testedBy?, createdAt, updatedAt }] }`.
+`status` is `open`, `tested` or `fixed` (only `open` is set so far), and
+`noteIds` are note ids, so an edit to a note keeps its place in a mode. The
+file is small and edited as a whole: each change reads it, applies one edit and
+writes it back atomically. Ids and names (ignoring case and spacing) are
+unique. A missing file is no modes.
 
 **Labels** are the format in 0002, one JSON object per line, append-only. A
 changed label is a new line with `replaces` set to the id of the line it
@@ -244,14 +265,16 @@ what a front end should switch on. `details` is present for `plan_invalid`
 | 409 | `duplicate_example` | The rubric already has a worked example with this input and output (or one made from this label) |
 | 409 | `duplicate_label` | The item already has a label |
 | 409 | `held_out_split` | A calibration action on a disagreement in a test-split report |
+| 409 | `duplicate_mode` | A failure mode with that name (ignoring case and spacing) already exists |
+| 409 | `note_conflict` | A clean mark on a conversation that has notes (or is already clean), a note on one marked clean, or a change to a deleted note |
 | 409 | `rubric_not_reworded` | "I reworded the rule" while the rubric on disk is still at the version the calibration measured |
 | 409 | `stale` | A rubric edit whose `baseHash` is not the file's current hash: the file changed on disk since the page read it |
 | 412 | `preview_token_invalid` | See the confirmation protocol |
 | 413 | `payload_too_large` | Body over 1 MiB |
-| 415 | `unsupported_media_type` | A `POST` or `PUT` body that is not `application/json` |
+| 415 | `unsupported_media_type` | A `POST`, `PUT` or `PATCH` body that is not `application/json` |
 | 422 | `config_invalid` | The config does not validate |
 | 422 | `plan_invalid` | Scenarios or selection cannot run. `details.errors` lists them |
-| 422 | `item_not_in_queue` | The item exists but is not up for review |
+| 422 | `item_not_in_queue` | The item exists but is not up for review, or a note says it came from the flagged queue for a conversation that is not flagged |
 | 422 | `not_train` | A worked example from a dev or test label. Only train labels can become worked examples |
 | 422 | `not_applicable_label` | A worked example from a "does not apply" label, which has no pass or fail verdict to show |
 | 422 | `not_in_rubric` | A worked example whose label is about a criterion the rubric does not have |
@@ -259,6 +282,7 @@ what a front end should switch on. `details` is present for `plan_invalid`
 | 422 | `no_findings` | A findings summary for filters with no findings |
 | 422 | `no_change` | A revision with the same verdict and critique as the current label, or a rubric edit identical to the file |
 | 422 | `rubric_invalid` | A rubric edit that cannot be applied: criteria added, removed, renamed or reordered, blank wording, a bad weight or example, a missing version, a file defined twice or outside the allowed directories |
+| 422 | `unknown_note` | A note id that is not a saved note: a clean mark, a deleted note, or no note at all |
 | 422 | `corrupt_record` | A saved file could not be read |
 | 428 | `confirmation_required` | See the confirmation protocol |
 | 500 | `store_unwritable` | `.evals/`, or a rubric file being edited, could not be written |
@@ -688,6 +712,94 @@ call failed, was refused, was cut off or returned the wrong structure; nothing i
 saved), 409 `run_in_progress` (another summary is being written), 500
 `store_unwritable`.
 
+### Error analysis: reading and notes
+
+See [0004](0004-error-analysis.md). None of these calls a model.
+
+**`GET /api/read-queue?source=random|flagged&includeTest=false&limit=25`**
+returns `ReadQueueResponse`: the next conversations to read, blind. `source`
+defaults to `random`: every saved conversation, in a seeded order that takes
+one from each scenario in turn, so the first reads cover as many scenarios as
+possible. `flagged` holds the runs the judge or a check failed, or that errored.
+Conversations that already have a note or a clean mark are left out, and so is
+the test split unless `includeTest=true`; `stats.testExcluded` counts the unread
+test conversations left out. An item (`ReadItem`) is the run id, suite,
+scenario, start time, conversation date, split and the turns with their tool
+calls and results. It never carries a verdict, critique, score, status, check
+result, run error or the queue a conversation would be in otherwise. Errors:
+400 for another `source`, an `includeTest` other than true or false, or a
+`limit` outside 1 to 200; 422 `corrupt_record` for a broken notes file.
+
+**`GET /api/notes?runId=`** returns `NotesResponse`: the live notes and clean
+marks (deleted ones left out) of one conversation, or all of them without
+`runId`, each with its `noteId` (the first version's id, which edits and failure
+modes use) and how many times it was revised; `history` for edited ones; and
+`stats` over every conversation (read conversations by sampling, test, notes,
+clean marks, authors).
+
+**`POST /api/notes`** takes `NoteRequest` and returns 201 `NoteResponse`:
+
+```ts
+interface NoteRequest { runId: string; kind: 'note' | 'clean'; text?: string; turn?: number; author: string; source?: 'random' | 'flagged' }
+```
+
+The server finds the run, copies its suite and scenario, works out the split,
+and decides `sampledBy`: the sampling of the conversation's first live note when
+it has one, else `source`, else `chosen`. Text is trimmed. Errors: 400 (a note
+with no text, a clean mark with text or a turn, a turn the run does not have, a
+blank author, any unknown field including `sampledBy` and `split`), 404
+`not_found` (no saved conversation with that run id), 409 `note_conflict`, 422
+`item_not_in_queue` (`source: flagged` for a conversation that is not flagged),
+422 `corrupt_record`.
+
+**`POST /api/notes/:id/revise`** edits or deletes a note, where `:id` is the
+note id. It takes `NoteReviseRequest` and returns 201 `NoteResponse` with the
+new line:
+
+```ts
+interface NoteReviseRequest { author: string; text?: string; turn?: number | null; delete?: true }
+```
+
+An edit changes the text, the turn (`null` removes it) or both; what is left out
+stays. A clean mark can only be deleted. The new line copies the run, suite,
+scenario, kind, sampling and split, so a revision never moves a conversation
+between groups. Errors: 400 (blank text, a turn the run does not have, text or a
+turn with `delete`, an edit to a clean mark), 404 `not_found`, 409
+`note_conflict` (the note was deleted), 422 `no_change`, 422 `corrupt_record`.
+
+**`GET /api/failure-modes`** returns `FailureModesResponse`. `modes`, biggest
+first (by conversations read at random, then by all), each with
+`liveNoteIds` (its notes that are not deleted), `conversations` (how many
+conversations its notes are on, split by how each conversation was sampled:
+`random`, `flagged`, `chosen`), `share` (`random` out of every conversation read
+at random, with a 95 percent Wilson interval, the helper calibration uses; null
+with no random reads) and `testNotes`. Flagged and chosen reads never enter a
+share. Also: `notes` (every live note, clean marks left out), `ungrouped` (note
+ids in no mode), `reads` (the notes stats), `discovery` (conversations in the
+order they were first read, in batches of 10, with the number of modes first
+seen in each and `quietStreak`, the complete batches in a row at the end that
+found none) and `similarNames` (pairs of mode ids whose names look alike once
+small and generic words such as "issue" or "wrong" are dropped). It calls no
+model.
+
+**`POST /api/failure-modes`** takes `FailureModeCreateRequest` (`{ name,
+description?, noteIds? }`) and returns 201 `FailureModeResponse`. The name is
+trimmed. Errors: 400 (a blank name, an unknown field such as `status`), 409
+`duplicate_mode`, 422 `unknown_note`, 422 `corrupt_record`.
+
+**`PATCH /api/failure-modes/:id`** takes `FailureModePatchRequest` (`{ name?,
+description?, addNoteIds?, removeNoteIds? }`, at least one) and returns
+`FailureModeResponse`. A note can be in several modes. Errors: 400 (an empty
+body, an unknown field, removing a note the mode does not have), 404
+`not_found`, 409 `duplicate_mode`, 422 `unknown_note`, 422 `no_change`.
+Status and `testedBy` come with phase 3 of 0004.
+
+**`POST /api/failure-modes/:id/merge`** takes `FailureModeMergeRequest` (`{ into
+}`) and returns `FailureModeResponse` with the mode merged into. Every note of
+`:id` moves to `into` (each once), `:id` is removed, and `into` keeps its name
+and status (and takes the description of `:id` when it has none). Errors: 400
+(merging a mode into itself, no `into`), 404 `not_found` (either mode).
+
 ## The run event stream
 
 `GET /api/run/events` stays open. Each event is one SSE frame:
@@ -1095,6 +1207,8 @@ runtime dependencies are unchanged.
 | `#/` | Overview: goal-achieved rate first, pass rate, runs, cost (null shown as unknown), trend, failures by tag, failing criteria and checks |
 | `#/runs`, `#/runs/<runId>` | Suites, filtered run list, and run detail with transcript, tool calls, checks (skipped shown apart from pass), criteria with critiques (N/A criteria listed apart, muted and marked "Not graded"), goal, score (n/a when no criterion applied), cost, trace |
 | `#/launch` | Choose scenarios and a cap, preview, confirm, then live progress from the event stream and cancel |
+| `#/failure-modes` | Error analysis: group notes into failure modes, rename and merge them, each mode's share of random reads with its interval, flagged and chosen counts apart, example notes, look-alike names side by side, and new modes per 10 conversations read |
+| `#/read` | Error analysis: read one whole conversation at a time, blind, and write notes or mark it clean, with an optional reveal of what the judge and the checks said once it is read (see 0004) |
 | `#/classify`, `#/classify?item=<itemId>`, `#/classify?criterion=<id>`, `#/classify/labels` | Blind review queue (with a picker, a deep link to one item, and one-criterion mode), and the label list |
 | `#/findings`, `#/findings?since=<date>&rubric=<id>&criterion=<id>` | The findings report: what people failed and why, by criterion, with Markdown download and copy, and an AI draft of suggested fixes behind a confirmation |
 | `#/calibration` | Choose rubric, split and selection, preview, confirm, then the report with the true negative rate first, and its disagreements as To do and Actioned |
@@ -1120,6 +1234,11 @@ Choices worth knowing:
   `GET /api/labels/:id/reveal` only after `POST /api/labels` succeeds and the person
   asks for it. Tests assert that neither the reason nor the judge's text is in the
   DOM before the label is saved.
+- **Blind reading.** The Read page renders the read queue's turns only. It calls
+  `GET /api/runs/:runId` for the reveal only after the conversation has a note or
+  a clean mark, when the person moves on, and only with "Show me what the judge
+  and the checks said" turned on. Tests assert that no judge text is in the DOM
+  and no run is fetched before then.
 - **Changing a label.** After the reveal, "Change my label" (shortcut E) opens
   the verdict and critique form pre-filled with the current label. Saving calls
   `POST /api/labels/:id/revise` and fetches the reveal again, which then says
@@ -1256,12 +1375,15 @@ import type { CriterionFindings, Finding, FindingsFilters, FindingsReport, Findi
 import type {
   LabelStats, QueueItem, QueueStats, QueueReason, Reveal, QueueTurn, QueueToolCall,
 } from '../store/labels.js'
+import type { Discovery, DiscoveryBatch, FailureMode, FailureModeStatus, FailureModesReport, FailureModeView, Share } from '../store/failure-modes.js'
+import type { Note, NoteEntry, NoteSampling, NotesStats, ReadItem, ReadQueueStats, ReadSource } from '../store/notes.js'
 import type { SuiteRecord, SuiteStatus, SuiteSummary } from '../store/suites.js'
 
 export type {
-  Anchor, CalibrationAction, CalibrationActionKind, CalibrationItemState, CalibrationItemStatus, CalibrationReport, CalibrationRecord, CriterionFindings, CriterionVerdict, EnvRef, Finding, FindingsFilters, FindingsReport, FindingsSummaryRecord,
-  GraderResult, Label, LabelStats, ModelNeeds, ModelPlan, PreviewData, QueueItem, QueueReason, QueueStats, QueueToolCall, QueueTurn, Reveal, Rubric, RunResult,
-  RunStatus, Scenario, Split, SuggestedFix, SuiteRecord, SuiteStatus, SuiteSummary, Turn,
+  Anchor, CalibrationAction, CalibrationActionKind, CalibrationItemState, CalibrationItemStatus, CalibrationReport, CalibrationRecord, CriterionFindings, CriterionVerdict, Discovery, DiscoveryBatch, EnvRef,
+  FailureMode, FailureModeStatus, FailureModeView, Finding, FindingsFilters, FindingsReport, FindingsSummaryRecord, Share,
+  GraderResult, Label, LabelStats, ModelNeeds, ModelPlan, Note, NoteEntry, NoteSampling, NotesStats, PreviewData, QueueItem, QueueReason, QueueStats, QueueToolCall, QueueTurn,
+  ReadItem, ReadQueueStats, ReadSource, Reveal, Rubric, RunResult, RunStatus, Scenario, Split, SuggestedFix, SuiteRecord, SuiteStatus, SuiteSummary, Turn,
 }
 
 // ------------------------------------------------------------------- errors
@@ -1301,6 +1423,9 @@ export type ErrorCode =
   | 'held_out_split' //          409: an action on a disagreement in a test-split calibration
   | 'not_a_disagreement' //      422: an action on an item that is not a disagreement in that calibration
   | 'rubric_not_reworded' //     409: "I reworded the rule" while the rubric is still at the version the calibration measured
+  | 'note_conflict' //           409: a clean mark on a conversation with notes, a note on one marked clean, or a change to a deleted note
+  | 'duplicate_mode' //          409: a failure mode with that name already exists
+  | 'unknown_note' //            422: a note id that is not a saved note (a clean mark, a deleted note, or no note at all)
   | 'corrupt_record' //          422: a saved file could not be read
   | 'store_unwritable' //        500: the .evals directory, or a rubric file being edited, could not be written
   | 'internal' //               500
@@ -1896,6 +2021,102 @@ export interface FindingsSummaryPreviewResponse {
 export interface FindingsSummaryResponse {
   /** The draft, as saved in .evals/findings/. */
   record: FindingsSummaryRecord
+}
+
+// ------------------------------------------------------------ error analysis
+// See docs/design/0004-error-analysis.md. Nothing here calls a model.
+
+/**
+ * GET /api/read-queue?source=random|flagged&includeTest=false&limit=25: the
+ * next conversations to read, blind. An item carries the conversation and
+ * nothing the judge or the checks said.
+ */
+export interface ReadQueueResponse {
+  source: ReadSource
+  includeTest: boolean
+  items: ReadItem[]
+  stats: ReadQueueStats
+  /** Why the queue is empty or short, in words, when there is a reason. */
+  messages: string[]
+}
+
+/** The body of POST /api/notes. The server finds the run and decides `sampledBy` and `split`. */
+export interface NoteRequest {
+  runId: string
+  /** `note`: something went wrong. `clean`: nothing went wrong. */
+  kind: 'note' | 'clean'
+  /** Required on a note. Left out on a clean mark. */
+  text?: string
+  /** A turn index of the run, for a note about one turn. */
+  turn?: number
+  author: string
+  /**
+   * The queue the conversation came from. Left out, the conversation was
+   * chosen by hand. A conversation that already has notes keeps the sampling
+   * of its first one.
+   */
+  source?: ReadSource
+}
+
+/** The body of POST /api/notes/:id/revise, where `:id` is the note id (the first version's id). */
+export interface NoteReviseRequest {
+  author: string
+  /** The new text. Left out, the text stays. */
+  text?: string
+  /** The new turn. Null removes it. Left out, the turn stays. */
+  turn?: number | null
+  /** Deletes the note (or clean mark). Nothing else may be sent with it. */
+  delete?: true
+}
+
+export interface NoteResponse {
+  /** The line written. */
+  note: Note
+}
+
+/** GET /api/notes?runId=: the notes and clean marks of one conversation, or of all. Deleted ones are left out. */
+export interface NotesResponse {
+  file: string
+  notes: NoteEntry[]
+  /** For each edited note, keyed by note id: the versions it superseded, oldest first. */
+  history: Record<string, Note[]>
+  /** Over every conversation, whatever `runId` is. */
+  stats: NotesStats
+}
+
+/**
+ * GET /api/failure-modes: every mode with its counts, share and interval,
+ * the notes in no mode, how many conversations have been read, and new modes
+ * per batch of conversations read. No model is called.
+ */
+export interface FailureModesResponse extends FailureModesReport {
+  file: string
+}
+
+/** The body of POST /api/failure-modes. */
+export interface FailureModeCreateRequest {
+  name: string
+  description?: string
+  /** Note ids to put in it straight away. */
+  noteIds?: string[]
+}
+
+/** The body of PATCH /api/failure-modes/:id. At least one field. */
+export interface FailureModePatchRequest {
+  name?: string
+  description?: string
+  addNoteIds?: string[]
+  removeNoteIds?: string[]
+}
+
+/** The body of POST /api/failure-modes/:id/merge: the mode to merge into. Every note moves there, and `:id` is removed. */
+export interface FailureModeMergeRequest {
+  into: string
+}
+
+export interface FailureModeResponse {
+  /** The mode as saved: the new one, the changed one, or the one merged into. */
+  mode: FailureMode
 }
 ```
 <!-- api-types:end -->

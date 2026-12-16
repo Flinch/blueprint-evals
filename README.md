@@ -187,6 +187,15 @@ Actioned. The Findings page collects every reply a person labelled fail,
 with the critique, into a report for the developers fixing the assistant, as a
 page or a Markdown file, with an optional AI draft of suggested fixes that shows
 its cost and asks before it runs.
+The Read page is for error analysis: it shows one whole conversation at a
+time, with no rubric and no verdicts in view, and you write a short note about
+anything that went wrong (saved on Enter, optionally tied to one turn) or mark
+it clean. What the judge and the checks said can be shown once you move on.
+The Failure modes page groups those notes into named failure modes by hand,
+shows how many conversations read at random each one appears in (with a 95
+percent interval; flagged reads are counted apart), and charts how many new
+modes each batch of 10 conversations found, so you know when to stop reading
+(see [error analysis](docs/design/0004-error-analysis.md)).
 
 It is local only. The server listens on `127.0.0.1`, never on a network address,
 and needs a random access token that is printed in the URL it shows at startup:
@@ -205,6 +214,8 @@ Data is stored under `.evals/` in the directory you start it from (listed in
 | `.evals/calibration/actions.jsonl` | what you did about each calibration disagreement |
 | `.evals/findings/<id>.json` | saved AI drafts of suggested fixes from the Findings page |
 | `.evals/labels.jsonl` | human labels (change it with `--labels`) |
+| `.evals/notes.jsonl` | error-analysis notes and clean marks from the Read page |
+| `.evals/failure-modes.json` | failure modes from the Failure modes page |
 
 The front end is React and Vite in `ui/`, built into `dist/ui` (`npm run build`
 does it, or `npm run build:ui` alone). Until it is there, the server shows a "UI

@@ -6,6 +6,7 @@ import {
   type ExportOptions,
 } from '../../scripts/export-static-demo.js'
 import { seedDemo } from '../../scripts/seed-demo.js'
+import { appendNote, storePaths } from '../../src/store/index.js'
 import type { FindingsResponse, LabelsResponse, RubricsResponse, RunListItem } from '../../src/ui/api-types.js'
 import type { DemoTour } from '../../ui/src/api/static-paths.js'
 import { tempDir } from './harness.js'
@@ -245,6 +246,26 @@ describe('exportStaticDemo', () => {
       expect(text, f).not.toContain(workdir)
       expect(text, f).not.toMatch(/\/Users\/|\/home\/|\/private\/|\/var\/folders\/|\/tmp\//)
       expect(text, f).not.toMatch(/Demo reviewer [AB]/)
+    }
+  })
+
+  it('leaves the notes and failure modes out, even when the workdir has them', async () => {
+    const { workdir, seeded, options } = await fixture()
+    const run = seeded.runs[0]!
+    const NOTE = 'PRIVATE-NOTE-TEXT: asked for the birth date twice.'
+    const MODE = 'PRIVATE-MODE-NAME'
+    appendNote(storePaths(workdir).notes, {
+      id: 'note-1', runId: run.trace.runId, suiteId: seeded.suites[0]!.suiteId, scenarioId: run.trace.scenario.id, kind: 'note', text: NOTE,
+      sampledBy: 'random', split: 'dev', author: 'Robin',
+    })
+    writeFileSync(storePaths(workdir).failureModes, JSON.stringify({ modes: [{ id: 'm1', name: MODE, description: '', status: 'open', noteIds: ['note-1'], createdAt: '2026-12-16T10:00:00.000Z', updatedAt: '2026-12-16T10:00:00.000Z' }] }))
+    await exportStaticDemo(options)
+    const data = join(options.out, 'data')
+    for (const f of ['notes.json', 'read-queue.json', 'failure-modes.json']) expect(existsSync(join(data, f)), f).toBe(false)
+    for (const f of walk(options.out)) {
+      const text = readFileSync(f, 'utf8')
+      expect(text, f).not.toContain(NOTE)
+      expect(text, f).not.toContain(MODE)
     }
   })
 

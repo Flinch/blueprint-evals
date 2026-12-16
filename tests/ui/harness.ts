@@ -49,6 +49,7 @@ export interface Client {
   ui: UiServer
   get(path: string, headers?: Record<string, string>): Promise<Reply>
   post(path: string, body?: unknown, headers?: Record<string, string>): Promise<Reply>
+  patch(path: string, body?: unknown, headers?: Record<string, string>): Promise<Reply>
   /** Every response body seen so far, for "this never appeared anywhere" checks. */
   seen: string[]
 }
@@ -68,6 +69,8 @@ export function client(ui: UiServer): Client {
     get: (path, headers = {}) => track(raw(ui, path, { headers: { ...auth, ...headers } })),
     post: (path, body, headers = {}) =>
       track(raw(ui, path, { method: 'POST', headers: { ...auth, 'content-type': 'application/json', ...headers }, body: JSON.stringify(body ?? {}) })),
+    patch: (path, body, headers = {}) =>
+      track(raw(ui, path, { method: 'PATCH', headers: { ...auth, 'content-type': 'application/json', ...headers }, body: JSON.stringify(body ?? {}) })),
   }
 }
 
