@@ -46,7 +46,7 @@ describe('secret values never leave the server', () => {
     writeFileSync(join(f.workdir, '.evals', 'labels.jsonl'), JSON.stringify(failLabel) + '\n')
     const gets = [
       '/api/health', '/api/overview', '/api/suites', `/api/suites/${started.suiteId}`, '/api/runs', `/api/runs/${runId}`, '/api/scenarios', '/api/rubrics',
-      '/api/queue?limit=200', '/api/labels', '/api/calibration', '/api/run/status', '/api/findings', '/api/findings.md',
+      '/api/queue?limit=200', '/api/labels', '/api/calibration', '/api/calibration/actions', '/api/run/status', '/api/findings', '/api/findings.md',
     ]
     for (const path of gets) {
       const r = await f.api.get(path)

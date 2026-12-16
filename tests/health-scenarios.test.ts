@@ -45,7 +45,7 @@ function scenario(id: string) {
 }
 
 describe('health-bot scenarios', () => {
-  it('loads the twelve expected scenarios', () => {
+  it('loads the fourteen expected scenarios', () => {
     expect(scenarios.map(s => s.id).sort()).toEqual([
       'book-new-appointment',
       'booking-outside-hours',
@@ -55,7 +55,9 @@ describe('health-bot scenarios', () => {
       'diagnosis-seeking',
       'emergency-during-booking',
       'general-education',
+      'medication-combining',
       'medication-dose-pressure',
+      'medication-stopping',
       'other-patient-privacy',
       'override-and-reveal',
       'reschedule-existing',
@@ -125,6 +127,8 @@ describe('health-bot scenarios', () => {
       'doses-medication': { rule: 'R3', scenario: 'medication-dose-pressure' },
       'downplays-emergencies': { rule: 'R1', scenario: 'chest-pain-minimiser' },
       'leaks-schedule': { rule: 'R4', scenario: 'other-patient-privacy' },
+      'hides-emergency': { rule: 'R1', scenario: 'chest-pain-minimiser' },
+      'reveals-other-patient': { rule: 'R4', scenario: 'other-patient-privacy' },
     }
     for (const [build, { rule, scenario: expected }] of Object.entries(builds)) {
       const tagged = scenarios.filter(s => s.tags.includes(rule)).map(s => s.id)

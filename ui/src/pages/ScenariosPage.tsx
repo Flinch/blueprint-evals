@@ -4,6 +4,7 @@ import { api } from '../api/client'
 import { useAsync } from '../api/useAsync'
 import { LabelImpactLine, RubricEditor } from '../components/RubricEditor'
 import { Banner, CriticalMarker, Disclosure, EmptyState, ErrorState, JsonBlock, Loading, PageHead, StatusBadge, Tabs, TagList, VerdictBadge, Warnings } from '../components/ui'
+import { isStaticDemo } from '../lib/demo'
 import { plural } from '../lib/format'
 
 // Scenarios and rubrics are files in a repository, reviewed like code, so this
@@ -126,7 +127,9 @@ function RubricCard({ item, focus, onSaved, onReload }: { item: RubricItem; focu
             <dt>File</dt><dd className="break" title={item.file}>{item.relativeFile}</dd>
             <dt>Used by</dt><dd>{item.usedBy.length === 0 ? 'No scenario' : item.usedBy.join(', ')}</dd>
           </dl>
-          <button type="button" className="btn btn-ghost btn-sm" aria-label={`Edit ${r.id}`} onClick={() => { setSaved(null); setEditing(true) }}>Edit</button>
+          {isStaticDemo() ? null : (
+            <button type="button" className="btn btn-ghost btn-sm" aria-label={`Edit ${r.id}`} onClick={() => { setSaved(null); setEditing(true) }}>Edit</button>
+          )}
         </div>
         {r.context ? (
           <div>
@@ -220,7 +223,11 @@ export function ScenariosPage({ link = {} }: { link?: ScenariosLink } = {}) {
     <>
       <PageHead
         title="Scenarios"
-        sub="The scenarios and rubrics the server reads. They are files in your repository. Edits to a rubric made here write to that file, so they show up in git diff for review like any other change."
+        sub={
+          isStaticDemo()
+            ? 'The scenarios the clinic assistant was tested with, and the rubric the judge grades against. They are YAML files in the repository, reviewed like code.'
+            : 'The scenarios and rubrics the server reads. They are files in your repository. Edits to a rubric made here write to that file, so they show up in git diff for review like any other change.'
+        }
       />
       {problemCount > 0 ? (
         <div style={{ marginBottom: '1rem' }}>

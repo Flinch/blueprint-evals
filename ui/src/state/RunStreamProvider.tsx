@@ -1,5 +1,6 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useReducer, type ReactNode } from 'react'
 import type { ActiveJob, RunStreamEvent, StreamHello } from '../../../src/ui/api-types'
+import { isStaticDemo } from '../lib/demo'
 import { initialStreamState, streamReducer, type RunStreamState } from './runStream'
 
 // One EventSource for the whole page. The browser reconnects by itself and
@@ -22,7 +23,8 @@ export function RunStreamProvider({ children, url = '/api/run/events' }: { child
   const [state, dispatch] = useReducer(streamReducer, initialStreamState)
 
   useEffect(() => {
-    if (typeof EventSource === 'undefined') return
+    // The read-only demo has no server, so nothing can be running.
+    if (typeof EventSource === 'undefined' || isStaticDemo()) return
     let source: EventSource | null = null
     let timer: ReturnType<typeof setTimeout> | null = null
     let stopped = false

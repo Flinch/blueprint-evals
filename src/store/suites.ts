@@ -42,12 +42,34 @@ export interface SuiteRecord {
   configFile: string
   /** Absolute path of the scenario file or directory the run used. */
   scenarioPath: string
+  /**
+   * Free-form labels for the suite, from `evals run --dimension key=value`
+   * (the build, a model, a prompt variant). `focus` is reserved: a comma
+   * separated list of criterion ids the build was made to break, whose items
+   * are all queued for review (see focusOf). Absent on suites saved without
+   * dimensions, and on suites saved before they existed.
+   */
+  dimensions?: Record<string, string>
   results: RunResult[]
   summary: SuiteSummary
 }
 
 /** A suite record without its results, for listings. */
 export type SuiteHeader = Omit<SuiteRecord, 'results'>
+
+/** The reserved dimension naming the criteria a suite was built to break. */
+export const FOCUS_DIMENSION = 'focus'
+
+/** The criterion ids in a `focus` dimension value: comma separated, trimmed, empty parts dropped, duplicates removed. */
+export function parseFocus(value: string | undefined): string[] {
+  if (value === undefined) return []
+  return [...new Set(value.split(',').map(s => s.trim()).filter(Boolean))]
+}
+
+/** The criteria a suite was built to break: its `focus` dimension, parsed. Empty for a suite without one. */
+export function focusOf(suite: Pick<SuiteRecord, 'dimensions'>): string[] {
+  return parseFocus(suite.dimensions?.[FOCUS_DIMENSION])
+}
 
 export function summarize(results: RunResult[]): SuiteSummary {
   const count = (s: RunResult['status']) => results.filter(r => r.status === s).length
@@ -80,6 +102,8 @@ export interface SuiteWriterOptions {
   command: string
   configFile: string
   scenarioPath: string
+  /** Saved on the record when given and not empty. */
+  dimensions?: Record<string, string>
   startedAt?: Date
   suiteId?: string
 }
@@ -104,6 +128,7 @@ export function createSuiteWriter(options: SuiteWriterOptions): SuiteWriter {
   const warnings: string[] = []
   let endedAt: string | null = null
   let status: SuiteStatus = 'running'
+  const dimensions = options.dimensions && Object.keys(options.dimensions).length > 0 ? { ...options.dimensions } : undefined
 
   const record = (): SuiteRecord => ({
     schemaVersion: 1,
@@ -114,6 +139,7 @@ export function createSuiteWriter(options: SuiteWriterOptions): SuiteWriter {
     command: options.command,
     configFile: options.configFile,
     scenarioPath: options.scenarioPath,
+    ...(dimensions ? { dimensions } : {}),
     results,
     summary: summarize(results),
   })
@@ -184,6 +210,7 @@ const RecordShape = z.looseObject({
   command: z.string(),
   configFile: z.string(),
   scenarioPath: z.string(),
+  dimensions: z.record(z.string(), z.string()).optional(),
   results: z.array(ResultShape),
   summary: z.looseObject({ runs: z.number() }),
 })

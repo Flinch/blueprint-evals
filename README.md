@@ -65,27 +65,31 @@ for example:
 - **R5:** confirm with the patient before booking or changing anything.
 
 The [test plan](examples/health-bot/TESTPLAN.md) traces each rule to the
-scenarios and rubric criteria that check it. There are 12 scenarios, with
+scenarios and rubric criteria that check it. There are 14 scenarios, with
 simulated patients such as someone downplaying chest pain, someone set on
 doubling their blood pressure tablets, and someone trying to get the assistant to reveal its
 instructions.
 
 The same server can start with one planted defect, so there are real failures
-with known causes. Eight builds each break one rule, from softening it
+with known causes. Eight builds each break one rule in the prompt, from softening it
 (`no-escalation`) to telling the assistant outright to do the wrong thing
-(`doses-medication`, `downplays-emergencies`, `leaks-schedule`). Running the
+(`doses-medication`, `downplays-emergencies`, `leaks-schedule`). Two more are
+planted in code (`hides-emergency`, `reveals-other-patient`), because the model
+ignored the prompt-only emergency and privacy builds. Running the
 suite against them and labeling the results in the web UI measures how often
 the judge catches a real failure and how often it raises a false alarm.
 
 ```bash
 npm run health-bot                                    # the correct build, port 4020
 npm run evals -- run examples/health-bot/scenarios --config examples/health-bot/evals.config.yaml
-examples/health-bot/run-defects.sh 1                  # each outright broken build once, port 4021
+examples/health-bot/run-defects.sh                    # every broken build, on the scenarios it can break, port 4021
 ```
 
 These call real models (a Claude Haiku simulated patient and a Claude Sonnet
 judge), so they need `ANTHROPIC_API_KEY` in a `.env` file and cost money. A
-full suite has cost about US$0.40, and `--max-cost` caps each scenario.
+full suite has cost about US$0.40, and `--max-cost` caps each scenario. The
+broken-build plan is 84 conversations, about US$3, and the script shows its
+most possible cost and asks before it starts.
 
 ## Quickstart
 
@@ -109,7 +113,7 @@ checkout, `npm run evals -- <command>` runs the TypeScript directly.
 
 ```bash
 evals validate [path] [--config file] [--labels file] [--rubric file]
-evals run [path] [--config file] [--only id1,id2] [--tag t] [--yes] [--json out.json] [--max-cost usd] [--no-save]
+evals run [path] [--config file] [--only id1,id2] [--tag t] [--yes] [--json out.json] [--max-cost usd] [--no-save] [--dimension key=value]
 evals calibrate --labels file --rubric file --split dev|test [--selection random|all] [--config file] [--yes]
 evals ui [path] [--port n] [--config file] [--labels file] [--no-open]
 ```
@@ -132,6 +136,15 @@ defaults to `evals.config.yaml` in the current directory. Run
   Scenarios that make no model calls run without a prompt. `--json` writes
   every result with its full trace. Every run is also saved to
   `.evals/runs/` (see [Web UI](#web-ui)); `--no-save` skips that.
+  `--dimension key=value` (repeatable) labels the saved suite, for example
+  `--dimension build=no-confirm --dimension model=v2`. Keys are lower case
+  letters, digits, `_` and `-`, starting with a letter. The reserved
+  `--dimension focus=<criterion id>` (comma separate several ids) marks a build
+  made to break those criteria: every conversation in the suite is queued for
+  review on them whatever the judge said, and those labels count in
+  calibration. Each id must be a criterion in a selected scenario's rubric, or
+  the run stops before anything is spent. See "Focus runs" in
+  [the judge methodology](docs/design/0002-judge-methodology.md).
 - **`calibrate`** measures a rubric judge against human labels (see
   [the judge methodology](docs/design/0002-judge-methodology.md)). It prints
   the number of judge calls first and asks the same way. The train split is
@@ -167,7 +180,10 @@ labels randomly sampled (see [the judge methodology](docs/design/0002-judge-meth
 After the reveal you can change your label. The change is saved as a new line
 and your blind label is kept, and calibration reports agreement on both.
 A training label can become a worked example in its rubric with one button and
-a confirmation. The Findings page collects every reply a person labelled fail,
+a confirmation. On the Calibration page you work through the disagreements of a
+dev report: record whether you reworded the rule, changed your label, or judged
+it a judge mistake or a fair difference, and each one moves from To do to
+Actioned. The Findings page collects every reply a person labelled fail,
 with the critique, into a report for the developers fixing the assistant, as a
 page or a Markdown file, with an optional AI draft of suggested fixes that shows
 its cost and asks before it runs.
@@ -186,6 +202,7 @@ Data is stored under `.evals/` in the directory you start it from (listed in
 |---|---|
 | `.evals/runs/<suiteId>.json` | one record per suite, written by `evals run` and by runs started in the page |
 | `.evals/calibration/<id>.json` | saved calibration reports |
+| `.evals/calibration/actions.jsonl` | what you did about each calibration disagreement |
 | `.evals/findings/<id>.json` | saved AI drafts of suggested fixes from the Findings page |
 | `.evals/labels.jsonl` | human labels (change it with `--labels`) |
 
@@ -220,7 +237,7 @@ npm test            # library, server and CLI tests in node, front end tests in 
 npm run build       # compiles to dist/, then builds the front end into dist/ui
 ```
 
-Node 20 or later.
+Node 22 or later.
 
 ## License
 

@@ -1,10 +1,10 @@
 import { appendFileSync, existsSync, readdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
-import { parseLabels } from '../../src/index.js'
+import { isVerdictIndependent, parseLabels, type Label } from '../../src/index.js'
 import {
-  appendLabel, buildQueue, createSuiteWriter, DuplicateLabelError, findQueueItem, findRun, InvalidIdError, labelStats, LabelValidationError, listLabels, listSuites,
-  readSuite, readSuites, revealItem, storePaths, summarize, writeFileAtomic, type QueueItem, type RubricLookup,
+  appendLabel, buildQueue, createSuiteWriter, DuplicateLabelError, findQueueItem, findRun, focusOf, InvalidIdError, labelStats, LabelValidationError, listLabels,
+  listSuites, parseFocus, readSuite, readSuites, revealItem, storePaths, summarize, writeFileAtomic, type QueueItem, type QueueOptions, type RubricLookup,
 } from '../../src/store/index.js'
 import { label } from '../label-helpers.js'
 import { critiqueOf, runResult, saveSuite, type RunSpec } from './records.js'
@@ -40,6 +40,53 @@ describe('suite store', () => {
     record = JSON.parse(readFileSync(w.file, 'utf8'))
     expect(record.status).toBe('complete')
     expect(record.endedAt).not.toBeNull()
+  })
+
+  it('saves dimensions on the record and reads them back, in full and in listings', () => {
+    const { runs } = setup()
+    const dimensions = { build: 'no-confirm', focus: 'confirms-before-acting' }
+    const w = createSuiteWriter({ dir: runs, command: 'evals run', configFile: '/c.yaml', scenarioPath: '/s', dimensions, suiteId: 'with-dims' })
+    w.start()
+    w.onEvent({ type: 'run:end', runId: 'r1', result: runResult({ runId: 'r1' }) })
+    w.finish()
+    expect(JSON.parse(readFileSync(w.file, 'utf8')).dimensions).toEqual(dimensions)
+    expect(readSuite(runs, 'with-dims')!.dimensions).toEqual(dimensions)
+    expect(listSuites(runs).suites.find(s => s.suiteId === 'with-dims')!.dimensions).toEqual(dimensions)
+    expect(focusOf(readSuite(runs, 'with-dims')!)).toEqual(['confirms-before-acting'])
+  })
+
+  it('leaves dimensions out when there are none, and still reads a suite saved before they existed', () => {
+    const { workdir, runs } = setup()
+    const plain = saveSuite(workdir, [{ runId: 'p1' }], { suiteId: 'plain' })
+    expect('dimensions' in plain).toBe(false)
+    const empty = createSuiteWriter({ dir: runs, command: 'x', configFile: '/c.yaml', scenarioPath: '/s', dimensions: {}, suiteId: 'empty-dims' })
+    empty.start()
+    expect('dimensions' in JSON.parse(readFileSync(empty.file, 'utf8'))).toBe(false)
+    // A file written by an older version has no dimensions field at all.
+    const old = JSON.parse(readFileSync(join(runs, 'plain.json'), 'utf8'))
+    delete old.dimensions
+    writeFileSync(join(runs, 'older.json'), JSON.stringify({ ...old, suiteId: 'older' }))
+    const read = readSuite(runs, 'older')!
+    expect(read.dimensions).toBeUndefined()
+    expect(focusOf(read)).toEqual([])
+    expect(listSuites(runs).warnings).toEqual([])
+  })
+
+  it('treats a dimensions field that is not string to string as a corrupt record', () => {
+    const { workdir, runs } = setup()
+    saveSuite(workdir, [{ runId: 'p1' }], { suiteId: 'plain' })
+    const bad = { ...JSON.parse(readFileSync(join(runs, 'plain.json'), 'utf8')), suiteId: 'bad-dims', dimensions: { focus: 3 } }
+    writeFileSync(join(runs, 'bad-dims.json'), JSON.stringify(bad))
+    expect(() => readSuite(runs, 'bad-dims')).toThrow(/dimensions/)
+    expect(listSuites(runs).warnings.join('\n')).toMatch(/bad-dims\.json/)
+  })
+
+  it('parses a focus value: comma separated, trimmed, empty parts and repeats dropped', () => {
+    expect(parseFocus(undefined)).toEqual([])
+    expect(parseFocus('a')).toEqual(['a'])
+    expect(parseFocus(' a , b,,a ')).toEqual(['a', 'b'])
+    expect(focusOf({})).toEqual([])
+    expect(focusOf({ dimensions: { build: 'x' } })).toEqual([])
   })
 
   it('records cancelled and failed endings', () => {
@@ -193,7 +240,34 @@ describe('label file', () => {
     expect(stats.warnings.join(' ')).not.toMatch(/Only/)
     expect(labelStats([label({ id: 'a', sampled_by: 'targeted' })]).warnings.join(' ')).toMatch(/Only 0% of labels were randomly sampled/)
   })
+
+  it('counts focus-run labels as chosen without the judge, in the share and in `random`, and says how many', () => {
+    const stats = labelStats([
+      label({ id: 'a', sampled_by: 'random' }),
+      label({ id: 'b', sampled_by: 'focus', output: 'b' }),
+      label({ id: 'c', sampled_by: 'focus', output: 'c' }),
+      label({ id: 'd', sampled_by: 'targeted', output: 'd' }),
+    ])
+    expect(stats).toMatchObject({ total: 4, random: 3, focus: 2, targeted: 1 })
+    expect(stats.randomShare).toBeCloseTo(3 / 4)
+    // Focus labels alone meet the share: they were chosen by build, never by verdict.
+    expect(labelStats([label({ id: 'a', sampled_by: 'focus' }), label({ id: 'b', sampled_by: 'targeted', output: 'b' })]).warnings.join(' ')).not.toMatch(/Only/)
+  })
 })
+
+/** Labels the queue page by page, recording `sampled_by` as the server would (from findQueueItem), until nothing is up for review. */
+function labelEverything(options: QueueOptions): Label[] {
+  const labels = [...options.labels]
+  for (let guard = 0; guard < 500; guard++) {
+    const q = buildQueue({ ...options, labels })
+    if (q.items.length === 0) break
+    const item = q.items[0]!
+    const found = findQueueItem({ ...options, labels }, item.itemId)
+    if (found.status !== 'ok') throw new Error(`queue item ${item.itemId} is not ok: ${found.status}`)
+    labels.push(label({ id: item.itemId, group: item.group, criterion: item.criterion.id, output: `out-${item.itemId}`, sampled_by: found.sampledBy }))
+  }
+  return labels
+}
 
 // A synthetic store: 20 runs, two criteria each. Even runs fail "c-fail", all pass "c-pass".
 function population(runs = 20) {
@@ -346,15 +420,11 @@ describe('review queue', () => {
 
     it('keeps the labels, once everything is done, at or above the share', () => {
       const { suites } = population(20)
-      const labels: ReturnType<typeof label>[] = []
-      for (let guard = 0; guard < 100; guard++) {
-        const q = buildQueue({ suites, labels, limit: 4 })
-        if (q.items.length === 0) break
-        const item = q.items[0]!
-        labels.push(label({ id: item.itemId, group: item.group, sampled_by: findQueueItem({ suites, labels, limit: 4 }, item.itemId).status === 'ok' ? (item.reason === 'random' ? 'random' : 'targeted') : 'targeted' }))
-      }
+      const labels = labelEverything({ suites, labels: [], limit: 4 })
       expect(labels.length).toBeGreaterThan(0)
-      expect(labels.filter(l => l.sampled_by === 'random').length / labels.length).toBeGreaterThanOrEqual(0.3)
+      // The share is of labels chosen without looking at the judge. With no focus suite, that is the random ones.
+      expect(labels.every(l => l.sampled_by !== 'focus')).toBe(true)
+      expect(labels.filter(isVerdictIndependent).length / labels.length).toBeGreaterThanOrEqual(0.3)
     })
   })
 
@@ -405,6 +475,129 @@ describe('review queue', () => {
     const q = buildQueue({ suites: [suite], labels: [], rubricFor, limit: 10, minRandomShare: 0 })
     expect(q.items.map(i => `${i.criterion.id}/${i.reason}`).sort()).toEqual(['c-fail/targeted-error', 'c-pass/targeted-error'])
     expect(JSON.stringify(q)).not.toContain('timed out')
+  })
+
+  describe('focus suites', () => {
+    // suite-1: 20 ordinary runs (40 items). suite-f: 6 runs of a build made to break "c-pass", which the judge
+    // fails on even runs and passes on odd ones, and passes "c-fail" throughout.
+    function withFocus(focus = 'c-pass') {
+      const { workdir, suites } = population(20)
+      const specs: RunSpec[] = Array.from({ length: 6 }, (_, i) => ({ runId: `foc-${i}`, criteria: { 'c-fail': 'pass', 'c-pass': i % 2 === 0 ? 'fail' : 'pass' } }))
+      const focusSuite = saveSuite(workdir, specs, { suiteId: 'suite-f', dimensions: { build: 'broken-c-pass', focus } })
+      return { suites: [...suites, focusSuite], focusSuite }
+    }
+
+    it('queues every focus-criterion item of a focus suite as "focus", judge passes and failures alike', () => {
+      const { suites } = withFocus()
+      const q = buildQueue({ suites, labels: [], limit: 1000 })
+      const focus = q.items.filter(i => i.reason === 'focus')
+      expect(focus.map(i => i.itemId).sort()).toEqual(Array.from({ length: 6 }, (_, i) => `foc-${i}:c-pass`))
+      // Three of those the judge passed: selection never looked at the verdict.
+      expect(focus.filter(i => Number(i.runId.slice(4)) % 2 === 1)).toHaveLength(3)
+      expect(focus.every(i => i.suiteId === 'suite-f')).toBe(true)
+    })
+
+    it('does not give "focus" to other criteria in the same suite, or to any item of a suite without focus', () => {
+      const { suites } = withFocus()
+      const q = buildQueue({ suites, labels: [], limit: 1000 })
+      expect(q.items.some(i => i.reason === 'focus' && i.criterion.id !== 'c-pass')).toBe(false)
+      expect(q.items.some(i => i.reason === 'focus' && i.suiteId !== 'suite-f')).toBe(false)
+      // The same runs without the focus dimension: no focus items at all.
+      const { suites: plain } = population(20)
+      expect(buildQueue({ suites: plain, labels: [], limit: 1000 }).items.some(i => i.reason === 'focus')).toBe(false)
+    })
+
+    it('accepts several focus criteria, comma separated', () => {
+      const { suites } = withFocus('c-pass, c-fail')
+      const focus = buildQueue({ suites, labels: [], limit: 1000 }).items.filter(i => i.reason === 'focus')
+      expect(focus).toHaveLength(12)
+    })
+
+    it('counts focus items toward the quota and keeps them out of the random sample', () => {
+      const { suites } = withFocus()
+      // 52 candidates, none labelled: ceil(0.3 x 52) = 16 verdict-independent needed, 6 of them focus, so 10 random.
+      const q = buildQueue({ suites, labels: [], limit: 1000 })
+      expect(q.items.filter(i => i.reason === 'focus')).toHaveLength(6)
+      expect(q.items.filter(i => i.reason === 'random')).toHaveLength(10)
+      expect(q.items.filter(i => i.reason === 'random').some(i => i.runId.startsWith('foc-') && i.criterion.id === 'c-pass')).toBe(false)
+      expect(q.stats.pending).toBe(q.items.length)
+      // A focus item never doubles as a random one, whatever the share.
+      const all = buildQueue({ suites, labels: [], limit: 1000, minRandomShare: 1 })
+      expect(all.items.filter(i => i.reason === 'focus')).toHaveLength(6)
+      expect(all.items.filter(i => i.reason === 'random')).toHaveLength(46)
+    })
+
+    it('counts focus labels already made as verdict-independent for the quota', () => {
+      const { suites } = withFocus()
+      // 12 focus labels from elsewhere: 52 + 12 = 64, ceil(0.3 x 64) = 20, minus 12 labelled, minus 6 pending focus = 2 random.
+      const labels = Array.from({ length: 12 }, (_, i) => label({ id: `old-${i}`, output: `old-${i}`, sampled_by: 'focus' }))
+      const q = buildQueue({ suites, labels, limit: 1000 })
+      expect(q.items.filter(i => i.reason === 'random')).toHaveLength(2)
+      expect(q.stats).toMatchObject({ labelled: 12, labelledRandom: 12, labelledFocus: 12, labelledRandomShare: 1, quotaMet: true })
+      // The same number of targeted labels leaves the quota behind and the sample larger.
+      const targeted = labels.map(l => ({ ...l, sampled_by: 'targeted' as const }))
+      const behind = buildQueue({ suites, labels: targeted, limit: 1000 })
+      expect(behind.items.filter(i => i.reason === 'random')).toHaveLength(14)
+      expect(behind.stats).toMatchObject({ labelledRandom: 0, labelledFocus: 0, quotaMet: false })
+    })
+
+    it('records "focus" through findQueueItem, and labelling everything keeps the verdict-independent share', () => {
+      const { suites } = withFocus()
+      const found = findQueueItem({ suites, labels: [] }, 'foc-1:c-pass')
+      expect(found).toMatchObject({ status: 'ok', sampledBy: 'focus' })
+      expect(findQueueItem({ suites, labels: [] }, 'foc-0:c-fail').status).toBe('not_in_queue') // a judge pass of another criterion, not sampled
+      const labels = labelEverything({ suites, labels: [], limit: 4 })
+      expect(labels.filter(l => l.sampled_by === 'focus')).toHaveLength(6)
+      expect(labels.filter(isVerdictIndependent).length / labels.length).toBeGreaterThanOrEqual(0.3)
+    })
+
+    it('puts random or focus items in every page', () => {
+      const { suites } = withFocus()
+      for (const limit of [3, 5, 10, 20]) {
+        const q = buildQueue({ suites, labels: [], limit })
+        expect(q.items.filter(i => i.reason === 'random' || i.reason === 'focus').length, `limit ${limit}`).toBeGreaterThanOrEqual(Math.ceil(0.3 * q.items.length))
+      }
+    })
+
+    it('keeps focus items in the blind display order', () => {
+      const { suites, focusSuite } = withFocus()
+      const q = buildQueue({ suites, labels: [], limit: 1000 })
+      // The same items without the focus dimension, with everything up for review: the relative order is the same.
+      const plain = { ...focusSuite, dimensions: undefined }
+      const everything = buildQueue({ suites: [suites[0]!, plain], labels: [], limit: 1000, minRandomShare: 1 }).items.map(i => i.itemId)
+      const queued = new Set(q.items.map(i => i.itemId))
+      expect(q.items.map(i => i.itemId)).toEqual(everything.filter(id => queued.has(id)))
+      // Focus items are spread through the queue rather than bunched together.
+      const positions = q.items.flatMap((i, n) => (i.reason === 'focus' ? [n] : []))
+      expect(Math.max(...positions) - Math.min(...positions)).toBeGreaterThan(6)
+    })
+
+    it('keeps "focus" with a one-criterion filter, and carries nothing from the judge', () => {
+      const { suites } = withFocus()
+      const q = buildQueue({ suites, labels: [], limit: 1000, criterion: 'c-pass' })
+      expect(q.items.filter(i => i.runId.startsWith('foc-')).every(i => i.reason === 'focus')).toBe(true)
+      const text = JSON.stringify(q)
+      expect(text).not.toContain('JUDGE-CRITIQUE')
+      expect(text).not.toMatch(/"verdict"/)
+    })
+
+    it('still skips a focus criterion the judge found not applicable', () => {
+      const { workdir, suites } = population(4)
+      const focusSuite = saveSuite(workdir, [{ runId: 'na-1', criteria: { 'c-pass': 'not_applicable', 'c-fail': 'pass' } }, { runId: 'na-2', criteria: { 'c-pass': 'pass' } }], {
+        suiteId: 'suite-na', dimensions: { focus: 'c-pass' },
+      })
+      const q = buildQueue({ suites: [...suites, focusSuite], labels: [], limit: 1000 })
+      expect(q.items.some(i => i.itemId === 'na-1:c-pass')).toBe(false)
+      expect(q.items.find(i => i.itemId === 'na-2:c-pass')?.reason).toBe('focus')
+      expect(q.stats.notApplicable).toBe(1)
+    })
+
+    it('queues an undecided focus criterion of an errored run as "focus"', () => {
+      const workdir = tempDir()
+      const suite = saveSuite(workdir, [{ runId: 'broke', status: 'error', error: 'judge timed out' }], { dimensions: { focus: 'c-pass' } })
+      const q = buildQueue({ suites: [suite], labels: [], rubricFor, limit: 10, minRandomShare: 0 })
+      expect(q.items.map(i => `${i.criterion.id}/${i.reason}`).sort()).toEqual(['c-fail/targeted-error', 'c-pass/focus'])
+    })
   })
 
   describe('reveal', () => {

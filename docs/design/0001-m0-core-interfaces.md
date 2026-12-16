@@ -87,7 +87,7 @@ Facts about the current runner that shape this design:
 
 ## Package
 
-- **Language:** TypeScript, compiled to ESM. Node 20 or later. Types matter more
+- **Language:** TypeScript, compiled to ESM. Node 22 or later (20 at first; moved when Node 20 reached end of life). Types matter more
   for a framework than for an app, because adapter authors code against them.
 - **Layout:** one package for now. A monorepo is premature until there is a
   second publishable unit.

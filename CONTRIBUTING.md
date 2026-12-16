@@ -12,7 +12,7 @@ npm run typecheck
 npm test
 ```
 
-Node 20 or later.
+Node 22 or later.
 
 ## Ground rules
 

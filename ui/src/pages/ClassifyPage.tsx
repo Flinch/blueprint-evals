@@ -5,6 +5,7 @@ import { useAsync } from '../api/useAsync'
 import { ToolCallView, TurnView } from './RunDetailPage'
 import { Banner, CriticalMarker, EmptyState, ErrorState, Loading, PageHead, Tabs, VerdictBadge, Warnings } from '../components/ui'
 import { SplitBadge, WorkedExampleAction } from '../components/WorkedExample'
+import { isStaticDemo } from '../lib/demo'
 import { percent, plural, shortDate } from '../lib/format'
 import { criterionHref, runHref } from '../lib/router'
 import { readStored, writeStored } from '../lib/storage'
@@ -76,6 +77,13 @@ function isActivatable(el: EventTarget | null): boolean {
 
 // ------------------------------------------------------------------- summary
 
+/** How a label was chosen, in words. A Record, so a new `sampled_by` value fails the type check until it has a name here. */
+const SAMPLED_BY_TEXT: Record<Label['sampled_by'], { short: string; sample: string }> = {
+  random: { short: 'random', sample: 'random sample' },
+  focus: { short: 'focus run', sample: 'focus-run sample (chosen by build, whatever the judge said)' },
+  targeted: { short: 'targeted', sample: 'targeted sample' },
+}
+
 function QuotaStatus({ stats }: { stats: QueueStats | null }) {
   if (!stats) return null
   const have = stats.labelledRandomShare
@@ -87,11 +95,11 @@ function QuotaStatus({ stats }: { stats: QueueStats | null }) {
       </div>
       <p className="small" style={{ marginTop: '0.4rem' }}>
         {have === null
-          ? `No labels yet. At least ${percent(stats.minRandomShare)} of all labels must come from random sampling.`
-          : `${percent(have)} of your ${plural(stats.labelled, 'label')} are random samples. The minimum is ${percent(stats.minRandomShare)}.`}
+          ? `No labels yet. At least ${percent(stats.minRandomShare)} of all labels must come from random sampling or focus runs.`
+          : `${percent(have)} of your ${plural(stats.labelled, 'label')} are random samples or from focus runs. The minimum is ${percent(stats.minRandomShare)}.`}
         {stats.quotaMet ? '' : ' The queue adds randomly sampled items until the share is met.'}
       </p>
-      <p className="small muted">Only random labels can measure how often the judge is wrong, so the server keeps this share up.</p>
+      <p className="small muted">Only labels chosen without looking at the judge can measure how often it is wrong, so the server keeps this share up.</p>
     </div>
   )
 }
@@ -106,7 +114,8 @@ function LabelledSummary({ stats }: { stats: LabelStats | null }) {
         <dt>Pass</dt><dd>{stats.byVerdict.pass}</dd>
         <dt>Fail</dt><dd>{stats.byVerdict.fail}</dd>
         {stats.byVerdict.notApplicable ? <><dt>Doesn't apply</dt><dd>{stats.byVerdict.notApplicable}</dd></> : null}
-        <dt>Random</dt><dd>{stats.random}</dd>
+        <dt>Random</dt><dd>{stats.random - (stats.focus ?? 0)}</dd>
+        {stats.focus ? <><dt>Focus runs</dt><dd>{stats.focus}</dd></> : null}
       </dl>
     </div>
   )
@@ -1167,7 +1176,7 @@ export function QueueView({
                   </Banner>
                 ) : (
                   <Banner kind="success" title="Label saved." role="status">
-                    You said <strong>{saved?.verdict}</strong>. The server recorded it as a {saved?.sampled_by} sample.
+                    You said <strong>{saved?.verdict}</strong>. The server recorded it as a {saved ? SAMPLED_BY_TEXT[saved.sampled_by].sample : ''}.
                   </Banner>
                 )}
                 <div className="crit-box"><h4>Your critique</h4>{saved?.critique}</div>
@@ -1268,10 +1277,15 @@ export function LabelConversation({ runId }: { runId: string }) {
 }
 
 export function LabelsView() {
+  // The read-only demo lists the labels and their conversations. Changing a
+  // label, revealing the judge and adding a worked example all need the server.
+  const readOnly = isStaticDemo()
   const labels = useAsync(() => api.labels(), [])
   const [verdict, setVerdict] = useState('')
   const [sampled, setSampled] = useState('')
   const [labeler, setLabeler] = useState('')
+  const [split, setSplit] = useState('')
+  const [criterion, setCriterion] = useState('')
   const [search, setSearch] = useState('')
   // Keyed by item id, which stays the same when a label is changed.
   const [open, setOpen] = useState<string | null>(null)
@@ -1285,12 +1299,14 @@ export function LabelsView() {
     const words = search.trim().toLowerCase().split(/\s+/).filter(Boolean)
     return all
       .filter(l => (verdict === '' || l.verdict === verdict) && (sampled === '' || l.sampled_by === sampled) && (labeler === '' || l.labeler === labeler))
+      .filter(l => (criterion === '' || l.criterion === criterion) && (split === '' || meta[itemIdOf(l)]?.split === split))
       .filter(l => {
         const hay = `${l.id} ${l.criterion} ${l.critique} ${l.output} ${l.input ?? ''}`.toLowerCase()
         return words.every(w => hay.includes(w))
       })
       .sort((a, b) => b.at.localeCompare(a.at))
-  }, [all, verdict, sampled, labeler, search])
+  }, [all, meta, verdict, sampled, labeler, split, criterion, search])
+  const criteria = useMemo(() => [...new Set(all.map(l => l.criterion))].sort(), [all])
 
   const doReveal = async (itemId: string) => {
     try {
@@ -1325,7 +1341,9 @@ export function LabelsView() {
         <div className="stat-card">
           <div className="stat-num">{percent(stats.randomShare)}</div>
           <div className="stat-label">Random share</div>
-          <div className="stat-sub">{stats.random} random, {stats.targeted} targeted. Minimum {percent(stats.minRandomShare)}.</div>
+          <div className="stat-sub">
+            {stats.random - (stats.focus ?? 0)} random, {stats.focus ? `${stats.focus} from focus runs, ` : ''}{stats.targeted} targeted. Minimum {percent(stats.minRandomShare)}.
+          </div>
         </div>
         <div className="stat-card">
           <div className="stat-num">{stats.bySplit.dev} / {stats.bySplit.test}</div>
@@ -1350,7 +1368,20 @@ export function LabelsView() {
         <div className="form-group">
           <label className="form-label" htmlFor="l-sampled">Sampled</label>
           <select id="l-sampled" className="form-select" value={sampled} onChange={e => setSampled(e.target.value)}>
-            <option value="">All</option><option value="random">Random</option><option value="targeted">Targeted</option>
+            <option value="">All</option><option value="random">Random</option><option value="focus">Focus run</option><option value="targeted">Targeted</option>
+          </select>
+        </div>
+        <div className="form-group">
+          <label className="form-label" htmlFor="l-split">Split</label>
+          <select id="l-split" className="form-select" value={split} onChange={e => setSplit(e.target.value)}>
+            <option value="">All</option><option value="train">Train</option><option value="dev">Dev</option><option value="test">Test</option>
+          </select>
+        </div>
+        <div className="form-group">
+          <label className="form-label" htmlFor="l-criterion">Criterion</label>
+          <select id="l-criterion" className="form-select" value={criterion} onChange={e => setCriterion(e.target.value)}>
+            <option value="">All</option>
+            {criteria.map(c => <option key={c} value={c}>{c}</option>)}
           </select>
         </div>
         <div className="form-group">
@@ -1398,7 +1429,7 @@ export function LabelsView() {
                               </div>
                             ) : null}
                           </td>
-                          <td className="small">{l.sampled_by}</td>
+                          <td className="small">{SAMPLED_BY_TEXT[l.sampled_by].short}</td>
                           <td className="small">{l.labeler}</td>
                           <td className="small">{shortDate(l.at)}</td>
                           <td><button type="button" className="btn btn-ghost btn-sm" aria-expanded={isOpen} onClick={() => setOpen(isOpen ? null : itemId)}>{isOpen ? 'Hide' : 'Details'}</button></td>
@@ -1420,11 +1451,11 @@ export function LabelsView() {
                                   </div>
                                 ) : null}
                                 {l.group ? <div className="small muted">Group: <span className="mono">{l.group}</span></div> : null}
-                                <WorkedExampleAction key={l.id} label={l} itemId={itemId} meta={meta[itemId]} onAdded={labels.reload} />
-                                {revising === itemId ? (
+                                {readOnly ? null : <WorkedExampleAction key={l.id} label={l} itemId={itemId} meta={meta[itemId]} onAdded={labels.reload} />}
+                                {readOnly ? null : revising === itemId ? (
                                   <ReviseForm itemId={itemId} criterion={l.criterion} current={l} idPrefix="revise-list" onSaved={() => onRevised(itemId)} onCancel={() => setRevising(null)} />
                                 ) : null}
-                                {rv === undefined ? (
+                                {readOnly ? null : rv === undefined ? (
                                   <div className="row">
                                     <button type="button" className="btn btn-ghost btn-sm" onClick={() => doReveal(itemId)}>Reveal what the judge said</button>
                                     {revising === itemId ? null : <button type="button" className="btn btn-ghost btn-sm" onClick={() => setRevising(itemId)}>Change label</button>}
@@ -1463,6 +1494,17 @@ export function ClassifyPage({
   criterion?: string
   onCriterionLink?(criterion: string | null): void
 }) {
+  if (isStaticDemo()) {
+    return (
+      <>
+        <PageHead
+          title="Labels"
+          sub="An expert labelled these replies pass or fail, with a critique, before seeing what the judge said. The judge is measured against them on the Calibration page."
+        />
+        <LabelsView />
+      </>
+    )
+  }
   return (
     <>
       <PageHead

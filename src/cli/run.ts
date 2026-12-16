@@ -1,7 +1,7 @@
 import { parseArgs } from 'node:util'
 import type { ModelProvider } from '../core/interfaces.js'
 import { loadConfig, loadScenarios } from '../core/load.js'
-import { executeRun, planRun } from '../engine/run.js'
+import { executeRun, parseDimensions, planRun } from '../engine/run.js'
 import { createConsoleReporter } from '../reporters/console.js'
 import { createJsonReporter } from '../reporters/json.js'
 import { createSuiteWriter, storePaths, type SuiteWriter } from '../store/index.js'
@@ -25,6 +25,14 @@ Options:
   --yes               Skip the confirmation. Required when there is no terminal (CI).
   --json <file>       Write every result, with full traces, to this file.
   --max-cost <usd>    Per-scenario cost cap in US dollars. Overrides budget.maxCostUsd.
+  --dimension <k=v>   Label the saved suite, for example build=no-confirm or
+                      model=v2. Repeat for several. Keys use lower case
+                      letters, digits, "_" and "-", and start with a letter.
+                      Reserved: focus=<criterion id>[,<id>...] says the build
+                      was made to break these criteria. Every conversation in
+                      the suite is then queued for review on them, whatever
+                      the judge said, and those labels count in calibration.
+                      Each id must be a criterion of a selected scenario.
   --no-save           Do not save the run to .evals/runs/ (the local web UI reads it from there).
   -h, --help          Show this help.
 
@@ -47,6 +55,7 @@ export async function runCommand(argv: string[], io: CliIo): Promise<number> {
         yes: { type: 'boolean' },
         json: { type: 'string' },
         'max-cost': { type: 'string' },
+        dimension: { type: 'string', multiple: true },
         'no-save': { type: 'boolean' },
         help: { type: 'boolean', short: 'h' },
       },
@@ -58,6 +67,7 @@ export async function runCommand(argv: string[], io: CliIo): Promise<number> {
   }
   if (positionals.length > 1) throw new UsageError(`expected at most one path, got ${positionals.length}`)
   const maxCostFlag = parseMaxCost(values['max-cost'])
+  const dimensions = parseDimensions(values.dimension)
 
   const configFile = configPath(io, values.config)
   const config = orUsage(() => loadConfig(configFile))
@@ -71,6 +81,7 @@ export async function runCommand(argv: string[], io: CliIo): Promise<number> {
     only: values.only?.split(','),
     tags: values.tag,
     maxCost: maxCostFlag === undefined ? undefined : { usd: maxCostFlag, source: '--max-cost' },
+    dimensions,
     env: io.env,
     display: f => shown(io, f),
   })
@@ -112,7 +123,7 @@ export async function runCommand(argv: string[], io: CliIo): Promise<number> {
   let writer: SuiteWriter | undefined
   if (!values['no-save']) {
     const dir = storePaths(io.workdir ?? io.cwd).runs
-    const candidate = createSuiteWriter({ dir, command: `evals run ${argv.join(' ')}`.trim(), configFile, scenarioPath })
+    const candidate = createSuiteWriter({ dir, command: `evals run ${argv.join(' ')}`.trim(), configFile, scenarioPath, dimensions })
     try {
       candidate.start()
       writer = candidate

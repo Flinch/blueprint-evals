@@ -5,8 +5,9 @@ import { useAsync } from '../api/useAsync'
 import { IntervalBar } from '../components/charts'
 import { PreviewPanel, scopeSentence } from '../components/PreviewPanel'
 import { Banner, ConfirmDialog, Disclosure, EmptyState, ErrorState, Loading, PageHead, StatusBadge, Warnings } from '../components/ui'
+import { isStaticDemo } from '../lib/demo'
 import { fullDate, percent, plural, tokens, usd } from '../lib/format'
-import { criterionHref } from '../lib/router'
+import { DisagreementsSection } from './CalibrationDisagreements'
 import { useHealth } from '../state/HealthContext'
 import { useRunStream } from '../state/RunStreamProvider'
 import { LaunchError } from './LaunchPage'
@@ -55,10 +56,11 @@ function HowToRead() {
         <li><strong>Confusion matrix.</strong> Rows are what the expert said, columns what the judge said. The bottom-left cell in red is the dangerous one: the expert failed it and the judge passed it.</li>
         <li><strong>Prevalence and accuracy.</strong> Accuracy looks high when almost everything passes. Read it next to the share of labels the expert passed.</li>
         <li><strong>Kappa.</strong> Agreement beyond chance. It swings widely on small or lopsided samples, so treat it as secondary.</li>
-        <li><strong>Random or all.</strong> Random uses only randomly sampled labels, which can estimate the judge's accuracy. All adds labels picked because they looked like trouble, and then the rates describe the sample reviewed.</li>
+        <li><strong>Random or all.</strong> Random uses only labels chosen without looking at the judge (the random sample and focus runs), which can estimate the judge's accuracy. Focus runs come from builds made to fail, so they raise the share of failures. The rates still hold, but the pass share no longer describes real traffic. All adds labels picked because they looked like trouble, and then the rates describe the sample reviewed.</li>
       </ul>
       <p>Disagreements are listed with both critiques side by side. Reading them is the point of the exercise: they show what the judge misses and where the rubric is unclear.</p>
       <p>For each one, first decide whether the judge misread the rubric or followed a rule you disagree with. The second is fixed in the rubric: open the criterion, change its wording and its worked examples together, then measure again on dev.</p>
+      <p>Record what you did on each disagreement. It moves to Actioned, and comes back to To do if the next run still disagrees. Act on dev only: the test split is held out for the final measurement.</p>
     </Disclosure>
   )
 }
@@ -95,8 +97,8 @@ export function CalibrationReportView({ record }: { record: CalibrationRecord })
           <dt>Judge</dt><dd>{r.judge}</dd>
           <dt>Rubric</dt><dd>{record.rubricId} version {record.rubricVersion}</dd>
           <dt>Split</dt><dd>{r.split}</dd>
-          <dt>Selection</dt><dd>{r.selection === 'random' ? 'random labels only' : 'all labels, including targeted'}</dd>
-          <dt>Measured</dt><dd>{m.n} of {r.inSplit} labels in the split{r.excludedTargeted > 0 ? `, ${r.excludedTargeted} targeted left out` : ''}</dd>
+          <dt>Selection</dt><dd>{r.selection === 'random' ? 'labels chosen without looking at the judge (random sample and focus runs)' : 'all labels, including targeted'}</dd>
+          <dt>Measured</dt><dd>{m.n} of {r.inSplit} labels in the split{r.excludedTargeted > 0 ? `, ${r.excludedTargeted} targeted left out` : ''}{r.focusLabels ? `, ${r.focusLabels} from focus runs` : ''}</dd>
           {r.evidence ? (
             <>
               <dt>Evidence</dt>
@@ -162,34 +164,7 @@ export function CalibrationReportView({ record }: { record: CalibrationRecord })
         </section>
       </div>
 
-      <section aria-label="Disagreements">
-        <div className="section-header" style={{ marginTop: '0.5rem' }}>
-          <h3 className="section-title">Disagreements ({r.disagreements.length})</h3>
-          <span className="section-note">Expert critique on the left, judge critique on the right.</span>
-        </div>
-        {r.disagreements.length === 0 ? (
-          <div className="card-sm muted">The judge agreed with the expert on every measured label.</div>
-        ) : (
-          <div className="stack">
-            {r.disagreements.map(d => (
-              <article className="card-sm" key={d.id}>
-                <div className="row" style={{ marginBottom: '0.6rem' }}>
-                  <span className="verdict-name">{d.id}</span>
-                  <span className="badge badge-tag">{d.criterion}</span>
-                  <span className="small">Expert <StatusBadge status={d.expert} /></span>
-                  <span className="small">Judge <StatusBadge status={d.judge} /></span>
-                  {d.expert === 'fail' && d.judge === 'pass' ? <span className="badge badge-critical">Judge passed a failure</span> : null}
-                  <a className="small" href={criterionHref(d.criterion, record.rubricId)} style={{ marginLeft: 'auto' }}>View or edit this criterion</a>
-                </div>
-                <div className="compare">
-                  <div className="crit-box"><h4>Expert critique</h4>{d.expertCritique}</div>
-                  <div className="crit-box"><h4>Judge critique</h4>{d.judgeCritique ?? <span className="muted">The judge gave no critique.</span>}</div>
-                </div>
-              </article>
-            ))}
-          </div>
-        )}
-      </section>
+      <DisagreementsSection record={record} />
 
       {r.errors.length > 0 ? (
         <section aria-label="Items that could not be judged">
@@ -288,11 +263,21 @@ export function CalibrationPage() {
   const shown = fresh ?? latest.data?.latest ?? null
   const pv = preview?.response
   const contaminated = pv?.contamination != null
+  // The read-only demo shows the saved report. Measuring again calls the judge model.
+  const readOnly = isStaticDemo()
 
   return (
     <>
-      <PageHead title="Calibration" sub="Measure the judge against your labels. The true negative rate leads, because a judge that passes a bad agent is the dangerous error." />
+      <PageHead
+        title="Calibration"
+        sub={
+          readOnly
+            ? 'How far to trust the judge: its verdicts measured against an expert\'s labels on the same replies. The true negative rate leads, because a judge that passes a bad agent is the dangerous error.'
+            : 'Measure the judge against your labels. The true negative rate leads, because a judge that passes a bad agent is the dangerous error.'
+        }
+      />
 
+      {readOnly ? null : (
       <div className="card stack">
         <h2 className="section-title">Measure a judge</h2>
         {rubrics.loading && !rubrics.data ? <Loading label="Loading rubrics" /> : null}
@@ -324,7 +309,7 @@ export function CalibrationPage() {
                   <div className="form-label" id="sel-label">Which labels</div>
                   <label className="check-row" style={{ border: '1px solid var(--border)' }}>
                     <input type="radio" name="selection" checked={selection === 'random'} onChange={() => { setSelection('random'); reset() }} />
-                    <span><strong>Random only</strong> (default). Targeted labels were picked because they looked like trouble, so they would bias the rates.</span>
+                    <span><strong>Random only</strong> (default). Labels chosen without looking at the judge: the random sample and focus runs. Targeted labels were picked because they looked like trouble, so they would bias the rates.</span>
                   </label>
                   <label className="check-row" style={{ border: '1px solid var(--border)', borderTop: 'none' }}>
                     <input type="radio" name="selection" checked={selection === 'all'} onChange={() => { setSelection('all'); reset() }} />
@@ -363,6 +348,7 @@ export function CalibrationPage() {
           </>
         ) : null}
       </div>
+      )}
 
       {confirming && pv ? (
         <ConfirmDialog
@@ -401,7 +387,7 @@ export function CalibrationPage() {
       {latest.loading && !shown ? <Loading label="Loading the latest calibration" /> : null}
       {latest.error && !shown ? <ErrorState error={latest.error} onRetry={latest.reload} title="Could not load the latest calibration" /> : null}
       {!latest.loading && !shown && !latest.error ? (
-        <div className="card"><EmptyState title="No calibration yet">Preview and start one above. The report appears here and is saved with your runs.</EmptyState></div>
+        <div className="card"><EmptyState title="No calibration yet">{readOnly ? 'This demo snapshot has no saved calibration.' : 'Preview and start one above. The report appears here and is saved with your runs.'}</EmptyState></div>
       ) : null}
       {shown ? <CalibrationReportView record={shown} /> : null}
     </>

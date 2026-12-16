@@ -22,8 +22,9 @@ Options:
   --rubric <file>      Rubric file the judge uses. Required.
   --split dev|test     Which split to measure on. Required. The train split is
                        refused: its labels may appear in the judge's prompt.
-  --selection <mode>   random (default) measures randomly sampled labels only.
-                       all includes targeted labels and says so in the report.
+  --selection <mode>   random (default) measures labels chosen without looking
+                       at the judge (random sample and focus runs). all includes
+                       targeted labels and says so in the report.
   --config <file>      Config file, for the judge model, prices and timeout.
                        Default: ${DEFAULT_CONFIG} in the current directory.
   --yes                Skip the confirmation. Required when there is no terminal (CI).

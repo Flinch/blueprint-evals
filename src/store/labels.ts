@@ -3,18 +3,18 @@ import { appendFileSync, existsSync, mkdirSync, readFileSync } from 'node:fs'
 import { dirname } from 'node:path'
 import { z } from 'zod'
 import {
-  checkLabels, itemIdOfLabel, LabelChainError, LabelSchema, MIN_RANDOM_SHARE, parseLabels, resolveLabels, splitOf, type Label, type Split,
+  checkLabels, isVerdictIndependent, itemIdOfLabel, LabelChainError, LabelSchema, MIN_RANDOM_SHARE, parseLabels, resolveLabels, splitOf, type Label, type Split,
 } from '../calibration/labels.js'
 import { isApplicable } from '../core/aggregate.js'
 import type { CriterionResult, CriterionVerdict, RunResult } from '../core/interfaces.js'
 import { judgedResponse, type ToolCall, type Turn } from '../core/trace.js'
 import { conversationDate, renderTranscript } from '../graders/transcript.js'
-import type { SuiteRecord } from './suites.js'
+import { focusOf, type SuiteRecord } from './suites.js'
 
 // Label storage and the review queue. See docs/design/0003-ui-and-api.md and
 // docs/design/0002-judge-methodology.md ("Sampling").
 //
-// Two rules shape this file:
+// These rules shape this file:
 //
 //  1. Blind labeling. A queue item never carries the judge's verdict or
 //     critique, so the person labelling cannot anchor on the judge. Items are
@@ -27,10 +27,15 @@ import type { SuiteRecord } from './suites.js'
 //  2. Applicable criteria only. A criterion the judge found not applicable (its
 //     situation never arose) is never offered: a person cannot pass or fail
 //     something that never happened. Such criteria are counted in the stats.
-//  3. A random quota. At least MIN_RANDOM_SHARE of all labels are randomly
-//     sampled, because only random labels can estimate the judge's accuracy.
-//     Filtering the queue to one criterion happens after the plan, so it never
-//     changes what is sampled.
+//  3. A random quota. At least MIN_RANDOM_SHARE of all labels are chosen
+//     without looking at the judge (randomly sampled, or from a focus run),
+//     because only such labels can estimate the judge's accuracy. Filtering
+//     the queue to one criterion happens after the plan, so it never changes
+//     what is sampled.
+//  4. Focus runs. A suite with a `focus` dimension was built to break those
+//     criteria, so every applicable, unlabelled item of a focus criterion in
+//     it is queued, whatever the judge said. Selection is by build, never by
+//     verdict, so those labels count toward the quota like random ones.
 //
 // The label file may hold revisions (a person changed a label after seeing the
 // judge). Everything here counts items, using the current label of each, so a
@@ -96,9 +101,12 @@ export function appendLabel(file: string, input: unknown, now: Date = new Date()
 /** Counts are of items: a revised item counts once, with its current label. */
 export interface LabelStats {
   total: number
+  /** Labels chosen without looking at the judge: random samples and focus-run labels (see isVerdictIndependent). */
   random: number
+  /** How many of `random` come from focus runs. Absent from answers by servers older than focus runs. */
+  focus?: number
   targeted: number
-  /** Share of labels that are randomly sampled, or null with no labels. */
+  /** Share of labels chosen without looking at the judge (`random` / `total`), or null with no labels. */
   randomShare: number | null
   minRandomShare: number
   /** `notApplicable` is absent from answers by servers older than the "does not apply" label. */
@@ -114,12 +122,14 @@ export interface LabelStats {
 /** Stats for every line of a label file. Throws LabelChainError for a broken replace chain. */
 export function labelStats(all: Label[]): LabelStats {
   const { current: labels, revised } = resolveLabels(all)
-  const random = labels.filter(l => l.sampled_by === 'random').length
+  const random = labels.filter(isVerdictIndependent).length
+  const focus = labels.filter(l => l.sampled_by === 'focus').length
   const bySplit: Record<Split, number> = { train: 0, dev: 0, test: 0 }
   for (const l of labels) bySplit[splitOf(l)]++
   return {
     total: labels.length,
     random,
+    focus,
     targeted: labels.length - random,
     randomShare: labels.length === 0 ? null : random / labels.length,
     minRandomShare: MIN_RANDOM_SHARE,
@@ -133,7 +143,30 @@ export function labelStats(all: Label[]): LabelStats {
 
 // ---------------------------------------------------------------- the queue
 
-export type QueueReason = 'random' | 'targeted-failure' | 'targeted-error'
+/**
+ * Why an item is up for review. `random` and `focus` are chosen without looking
+ * at the judge (see isVerdictIndependentReason). `targeted-*` are chosen by the
+ * judge's verdict or a run error.
+ */
+export type QueueReason = 'random' | 'focus' | 'targeted-failure' | 'targeted-error'
+
+/** Whether a label made from an item with this reason can estimate the judge's accuracy. */
+export function isVerdictIndependentReason(reason: QueueReason): boolean {
+  return reason === 'random' || reason === 'focus'
+}
+
+/** The `sampled_by` a label made from an item with this reason records. */
+export function sampledByOf(reason: QueueReason): Label['sampled_by'] {
+  switch (reason) {
+    case 'random':
+      return 'random'
+    case 'focus':
+      return 'focus'
+    case 'targeted-failure':
+    case 'targeted-error':
+      return 'targeted'
+  }
+}
 
 export interface QueueToolCall {
   name: string
@@ -185,7 +218,13 @@ export interface QueueItem {
   conversationDate: string | null
   /** The label's `group`: the run, so one conversation never straddles two splits. */
   group: string
-  /** Why this item is in the queue. A UI should not show it before the item is labelled: 'targeted-*' hints that the run failed. */
+  /**
+   * Why this item is in the queue. A UI should not show it before the item is
+   * labelled: 'targeted-*' hints that the run failed, and 'focus' says the
+   * build was made to break this criterion, which would prime the labeler.
+   * 'focus' says nothing about the judge's verdict: every item of a focus
+   * criterion gets it, passes and failures alike.
+   */
   reason: QueueReason
 }
 
@@ -222,7 +261,10 @@ export interface QueueStats {
   pending: number
   queued: number
   labelled: number
+  /** Labels so far chosen without looking at the judge: random samples and focus-run labels. The quota counts these. */
   labelledRandom: number
+  /** How many of `labelledRandom` come from focus runs. Absent from answers by servers older than focus runs. */
+  labelledFocus?: number
   labelledRandomShare: number | null
   minRandomShare: number
   /** Whether the labels so far meet the random quota. */
@@ -241,6 +283,8 @@ interface Candidate {
   item: Omit<QueueItem, 'reason'>
   judged: { verdict: 'pass' | 'fail' } | undefined
   runError: boolean
+  /** The criterion is in its suite's focus list, so the item is queued whatever the judge said. */
+  focus: boolean
 }
 
 const hex = (...parts: string[]) => createHash('sha256').update(parts.join('\u0000')).digest('hex')
@@ -278,6 +322,7 @@ function criteriaOf(result: RunResult): CriterionResult[] {
 function candidatesOf(suite: SuiteRecord, rubricFor: RubricLookup | undefined, timeZone: string | undefined): { candidates: Candidate[]; notApplicable: string[] } {
   const out: Candidate[] = []
   const notApplicable: string[] = []
+  const focus = new Set(focusOf(suite))
   for (const run of suite.results) {
     const found = judgedResponse(run.trace.turns)
     if (!found) continue // nothing to label: LabelSchema needs a non-empty output
@@ -313,6 +358,7 @@ function candidatesOf(suite: SuiteRecord, rubricFor: RubricLookup | undefined, t
         item: { ...base, itemId: itemIdOf(base.runId, c.id), criterion: { id: c.id, text: r?.text ?? null, critical: r?.critical ?? c.critical } },
         judged: { verdict: c.verdict as 'pass' | 'fail' },
         runError: false,
+        focus: focus.has(c.id),
       })
     }
     // A run that errored may have criteria the judge never decided. Those need a human most.
@@ -323,6 +369,7 @@ function candidatesOf(suite: SuiteRecord, rubricFor: RubricLookup | undefined, t
           item: { ...base, itemId: itemIdOf(base.runId, c.id), criterion: { id: c.id, text: c.text, critical: c.critical } },
           judged: undefined,
           runError: true,
+          focus: focus.has(c.id),
         })
       }
     }
@@ -338,23 +385,34 @@ interface Plan {
   candidates: number
   notApplicable: number
   labelled: number
+  /** Verdict-independent labels so far (random and focus). */
   labelledRandom: number
+  labelledFocus: number
+  /** Size of the random sample. */
   random: number
+  /** Focus items up for review. */
+  focus: number
 }
 
 /**
  * Chooses what is up for review. The rules:
  *
  *  - The population is every run x criterion item not yet labelled.
+ *  - Focus: an item whose criterion is in its suite's focus list. All of them
+ *    are queued, passes and failures alike, so the choice never depends on the
+ *    judge. Focus wins over random and targeted for that item.
  *  - Targeted: an item the judge failed, or that a run error left undecided.
- *  - Random: a seeded sample drawn from the WHOLE population, passes and
- *    failures alike, since a random label that could only ever be a judge pass
- *    could not estimate the true negative rate. Items are ranked by a hash of
- *    (seed, id), so the sample is the same on every reload, and an item's
- *    rank only improves as others are labelled.
+ *  - Random: a seeded sample drawn from the whole population outside focus,
+ *    passes and failures alike, since a random label that could only ever be a
+ *    judge pass could not estimate the true negative rate. Items are ranked by
+ *    a hash of (seed, id), so the sample is the same on every reload, and an
+ *    item's rank only improves as others are labelled.
  *  - The sample size makes the labels, once everything up for review is done,
- *    at least `minRandomShare` random: labelled + candidates = T, and
- *    ceil(share x T) - (random labels so far) items are sampled.
+ *    at least `minRandomShare` verdict-independent (random or focus):
+ *    labelled + candidates = T, and ceil(share x T) - (verdict-independent
+ *    labels so far) - (focus items up for review) items are sampled. A focus
+ *    item will be a verdict-independent label once done, so it counts toward
+ *    the quota and never takes a place in the random sample.
  *  - Display order is a second, independent hash, so position says nothing
  *    about why an item is there.
  */
@@ -364,7 +422,8 @@ function plan(options: QueueOptions): Plan {
   const { current } = resolveLabels(options.labels)
   const labelledIds = new Set(current.map(itemIdOfLabel))
   const labelled = current.length
-  const labelledRandom = current.filter(l => l.sampled_by === 'random').length
+  const labelledRandom = current.filter(isVerdictIndependent).length
+  const labelledFocus = current.filter(l => l.sampled_by === 'focus').length
 
   const seen = new Set<string>()
   const skippedNa = new Set<string>()
@@ -382,21 +441,23 @@ function plan(options: QueueOptions): Plan {
   const total = labelled + candidates.length
   // Integer arithmetic: ceil(share x total) without floating-point surprises at exact multiples.
   const needed = Math.ceil(Math.round(share * total * 1e6) / 1e6)
-  const randomCount = Math.min(candidates.length, Math.max(0, needed - labelledRandom))
+  const pool = candidates.filter(c => !c.focus)
+  const focusCount = candidates.length - pool.length
+  const randomCount = Math.min(pool.length, Math.max(0, needed - labelledRandom - focusCount))
 
-  const sampleKey = new Map(candidates.map(c => [c.item.itemId, hex(seed, 'sample', c.item.itemId)]))
-  const bySample = [...candidates].sort((a, b) => sampleKey.get(a.item.itemId)!.localeCompare(sampleKey.get(b.item.itemId)!))
+  const sampleKey = new Map(pool.map(c => [c.item.itemId, hex(seed, 'sample', c.item.itemId)]))
+  const bySample = [...pool].sort((a, b) => sampleKey.get(a.item.itemId)!.localeCompare(sampleKey.get(b.item.itemId)!))
   const randomIds = new Set(bySample.slice(0, randomCount).map(c => c.item.itemId))
 
   const selected: QueueItem[] = []
   for (const c of candidates) {
     const targeted: QueueReason | undefined = c.judged === undefined ? 'targeted-error' : c.judged.verdict === 'fail' ? 'targeted-failure' : undefined
-    const reason: QueueReason | undefined = randomIds.has(c.item.itemId) ? 'random' : targeted
+    const reason: QueueReason | undefined = c.focus ? 'focus' : randomIds.has(c.item.itemId) ? 'random' : targeted
     if (reason) selected.push({ ...c.item, reason })
   }
   const orderKey = new Map(selected.map(i => [i.itemId, hex(seed, 'order', i.itemId)]))
   selected.sort((a, b) => orderKey.get(a.itemId)!.localeCompare(orderKey.get(b.itemId)!))
-  return { all: selected, candidateIds: seen, candidates: candidates.length, notApplicable: skippedNa.size, labelled, labelledRandom, random: randomCount }
+  return { all: selected, candidateIds: seen, candidates: candidates.length, notApplicable: skippedNa.size, labelled, labelledRandom, labelledFocus, random: randomCount, focus: focusCount }
 }
 
 /**
@@ -413,14 +474,15 @@ export function buildQueue(options: QueueOptions): ReviewQueue {
   const filtered = options.criterion === undefined ? p.all : p.all.filter(i => i.criterion.id === options.criterion)
 
   let page = filtered.slice(0, limit)
-  // Each mixed page carries its own share of random items too, not only the queue as a whole. A one-criterion page
-  // is not topped up: the plan already holds the quota across the whole queue, and swapping would mean taking items
-  // out of that criterion's blind order.
-  const wanted = options.criterion === undefined ? Math.min(Math.ceil(share * page.length), p.random) : 0
-  let have = page.filter(i => i.reason === 'random').length
+  // Each mixed page carries its own share of verdict-independent items (random and focus) too, not only the queue as
+  // a whole. A one-criterion page is not topped up: the plan already holds the quota across the whole queue, and
+  // swapping would mean taking items out of that criterion's blind order.
+  const independent = (i: QueueItem) => isVerdictIndependentReason(i.reason)
+  const wanted = options.criterion === undefined ? Math.min(Math.ceil(share * page.length), p.random + p.focus) : 0
+  let have = page.filter(independent).length
   if (have < wanted) {
-    const spare = p.all.slice(limit).filter(i => i.reason === 'random')
-    const swapOut = [...page].reverse().filter(i => i.reason !== 'random')
+    const spare = p.all.slice(limit).filter(independent)
+    const swapOut = [...page].reverse().filter(i => !independent(i))
     while (have < wanted && spare.length > 0 && swapOut.length > 0) {
       const out = swapOut.shift()!
       page = page.filter(i => i.itemId !== out.itemId)
@@ -440,6 +502,7 @@ export function buildQueue(options: QueueOptions): ReviewQueue {
       queued: page.length,
       labelled: p.labelled,
       labelledRandom: p.labelledRandom,
+      labelledFocus: p.labelledFocus,
       labelledRandomShare: p.labelled === 0 ? null : p.labelledRandom / p.labelled,
       minRandomShare: share,
       quotaMet: p.labelled === 0 || p.labelledRandom / p.labelled >= share,
@@ -526,12 +589,12 @@ export type FoundItem =
 /**
  * The item with this id, and how it was sampled, as the plan stands now. A label
  * records the answer, so the server decides it and a client cannot claim an item
- * was random or choose which passes to label.
+ * was random or focus, or choose which passes to label.
  */
 export function findQueueItem(options: QueueOptions, itemId: string): FoundItem {
   const p = plan(options)
   const item = p.all.find(i => i.itemId === itemId)
-  if (item) return { status: 'ok', item, sampledBy: item.reason === 'random' ? 'random' : 'targeted' }
+  if (item) return { status: 'ok', item, sampledBy: sampledByOf(item.reason) }
   return p.candidateIds.has(itemId) ? { status: 'not_in_queue' } : { status: 'unknown' }
 }
 

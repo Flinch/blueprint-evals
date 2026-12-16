@@ -462,3 +462,39 @@ a.run-row:hover, .run-row:hover { background: var(--card2); }
 
 /* A criterion or example a link pointed at (#/scenarios?tab=rubrics&rubric=...&criterion=...). */
 .highlight { outline: 2px solid var(--accent-border); outline-offset: 2px; background: var(--accent-tint); }
+
+/* The read-only demo's story on the Overview, above the detailed numbers. */
+.story { max-width: 960px; }
+.story-section { margin: 0 0 2rem; }
+.story-section > .section-title { margin-bottom: 0.6rem; }
+.story-section p { font-size: 0.92rem; color: var(--light); line-height: 1.55; }
+.story-section p + p, .story-section p + .card-sm, .story-section .card-sm + p { margin-top: 0.6rem; }
+.story-section .small { font-size: 0.8rem; }
+.story-section .muted { color: var(--muted); }
+.story-flow { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 1rem; }
+@media (max-width: 900px) { .story-flow { grid-template-columns: minmax(0, 1fr); } }
+.story-flow li { border: 1px solid var(--border); border-top: 3px solid var(--accent); background: var(--card); padding: 0.9rem 1rem; min-width: 0; }
+.story-flow p { font-size: 0.86rem; }
+.story-normal { margin-top: 0.75rem; }
+.build-list { list-style: none; margin: 0.6rem 0 0; padding: 0; border: 1px solid var(--border); background: var(--card); }
+.build-list > li + li { border-top: 1px solid var(--border); }
+.build-row { display: grid; grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr); gap: 1rem; padding: 0.8rem 1rem; align-items: start; font-size: 0.88rem; }
+@media (max-width: 700px) { .build-row { grid-template-columns: minmax(0, 1fr); } }
+.build-what > div + div { margin-top: 0.25rem; }
+.build-result > * + * { margin-top: 0.3rem; }
+.build-num { font-weight: 600; color: var(--white); font-variant-numeric: tabular-nums; }
+.stack-bar .seg-caught { background: var(--accent); }
+.story-note { margin-top: 0.75rem; }
+.rule-row { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem 0.75rem; padding: 0.6rem 1rem; font-size: 0.88rem; }
+.rule-row .rule-count { margin-left: auto; }
+.story-stats { list-style: none; margin: 0.75rem 0; padding: 0; display: grid; gap: 0.6rem; }
+.story-stats li { border-left: 3px solid var(--accent); padding: 0.35rem 0 0.35rem 0.85rem; font-size: 0.92rem; color: var(--light); }
+.story-stats strong { color: var(--white); font-variant-numeric: tabular-nums; }
+.story-cost { margin: 0 0 1rem; }
+.glossary dd { font-family: var(--font-body); color: var(--light); }
+.story-details { border-top: 1px solid var(--border); padding-top: 1.5rem; }
+.start-here-list { list-style: none; margin: 0.9rem 0 0; padding: 0; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 1rem; }
+@media (max-width: 900px) { .start-here-list { grid-template-columns: minmax(0, 1fr); } }
+.start-here-list li { border: 1px solid var(--border); background: var(--card2); padding: 0.9rem 1rem; min-width: 0; }
+.start-here-list a { font-weight: 600; }
+.start-here-list p { margin: 0.4rem 0 0; font-size: 0.86rem; color: var(--light); }

@@ -69,6 +69,7 @@ Everything lives under `<workdir>/.evals/`, where the workdir is the directory
 .evals/
   runs/<suiteId>.json            one record per suite: every `evals run` and every UI run
   calibration/<calibrationId>.json   one record per calibration
+  calibration/actions.jsonl      what the expert did about each disagreement (append-only)
   findings/<summaryId>.json      one AI draft of suggested fixes per "Suggest fixes" on the Findings page
   labels.jsonl                   human labels (the default; `evals ui --labels file` picks another)
 ```
@@ -99,6 +100,16 @@ Everything lives under `<workdir>/.evals/`, where the workdir is the directory
 **Calibration record** (`CalibrationRecord`): `{ schemaVersion: 1, calibrationId, at,
 rubricId, rubricVersion, labelsFile, split, selection, command, report }`, where
 `report` is the `CalibrationReport` from `src/calibration/evaluate.ts`.
+
+**Calibration actions** (`CalibrationAction`), one JSON object per line of
+`calibration/actions.jsonl`: `{ id, itemId, calibrationId, kind, note,
+rubricVersion, labelId?, at }`. `kind` is `rubric-reworded`, `label-changed`,
+`judge-mistake`, `accepted` or `reopened` (an undo). `rubricVersion` is the
+rubric's version on disk when the action was taken, and `labelId` is the label
+line a `label-changed` action wrote. The file is only appended to, and the
+latest line for an item wins. The reports loader reads only `<id>.json`, so it
+never takes this file for a report. See
+[Calibration disagreements](#calibration-disagreements).
 
 **Findings summary record** (`FindingsSummaryRecord`): `{ schemaVersion: 1,
 summaryId, at, filters, fingerprint, findings, itemIds, model, usage, fixes,
@@ -232,6 +243,8 @@ what a front end should switch on. `details` is present for `plan_invalid`
 | 409 | `contamination` | The judge's few-shot examples include dev or test labels, or a new worked example has the same input and output as a dev or test label |
 | 409 | `duplicate_example` | The rubric already has a worked example with this input and output (or one made from this label) |
 | 409 | `duplicate_label` | The item already has a label |
+| 409 | `held_out_split` | A calibration action on a disagreement in a test-split report |
+| 409 | `rubric_not_reworded` | "I reworded the rule" while the rubric on disk is still at the version the calibration measured |
 | 409 | `stale` | A rubric edit whose `baseHash` is not the file's current hash: the file changed on disk since the page read it |
 | 412 | `preview_token_invalid` | See the confirmation protocol |
 | 413 | `payload_too_large` | Body over 1 MiB |
@@ -242,6 +255,7 @@ what a front end should switch on. `details` is present for `plan_invalid`
 | 422 | `not_train` | A worked example from a dev or test label. Only train labels can become worked examples |
 | 422 | `not_applicable_label` | A worked example from a "does not apply" label, which has no pass or fail verdict to show |
 | 422 | `not_in_rubric` | A worked example whose label is about a criterion the rubric does not have |
+| 422 | `not_a_disagreement` | A calibration action on an item that is not a disagreement in that report |
 | 422 | `no_findings` | A findings summary for filters with no findings |
 | 422 | `no_change` | A revision with the same verdict and critique as the current label, or a rubric edit identical to the file |
 | 422 | `rubric_invalid` | A rubric edit that cannot be applied: criteria added, removed, renamed or reordered, blank wording, a bad weight or example, a missing version, a file defined twice or outside the allowed directories |
@@ -559,6 +573,54 @@ error.
 **`GET /api/calibration`** returns `CalibrationResponse`: `{ latest }`, the most
 recent saved calibration or `null`.
 
+#### Calibration disagreements
+
+The expert works through the disagreements of a dev report and records what
+they did about each one. Each action is a line in `.evals/calibration/actions.jsonl`
+(see [Data layout](#data-layout)), keyed by item id, so it carries over to the
+next calibration of the same items.
+
+**`GET /api/calibration/actions`** returns `CalibrationActionsResponse`:
+`{ actions, latestCalibrationId, items }`. `actions` is every line, oldest first.
+`items` holds, per item with an action, its latest action and where it stands
+against the latest calibration: `actioned` (the latest action was taken on that
+report), `todo` (the latest action is `reopened`), `still_disagrees` (actioned on
+an older report and still a disagreement in the latest), `agrees_now` (actioned
+on an older report, and the latest measured it and agreed) or `not_measured`
+(the latest calibration did not measure it, such as one of another rubric). A
+line that does not parse is 422 `corrupt_record`.
+
+**`POST /api/calibration/actions`** takes `CalibrationActionRequest` and returns
+201 `CalibrationActionResponse` (`{ action, label }`).
+
+```ts
+interface CalibrationActionRequest {
+  itemId: string; calibrationId: string
+  kind: 'rubric-reworded' | 'label-changed' | 'judge-mistake' | 'accepted' | 'reopened'
+  note?: string; verdict?: 'pass' | 'fail' | 'not_applicable'; critique?: string; labeler?: string
+}
+```
+
+- The calibration must exist (404 `not_found`) and `itemId` must be one of its
+  disagreements (422 `not_a_disagreement`).
+- Every kind is refused on a test-split report with 409 `held_out_split`,
+  `reopened` included: "This is the held-out test split. Changing labels or the
+  rubric after seeing test disagreements makes the final measurement optimistic.
+  Read them, and act on the dev split."
+- Every kind but `reopened` needs a non-blank `note` (400). For `label-changed`
+  the critique is the note.
+- `rubricVersion` is read from the rubric file through the same catalog the
+  other rubric routes use. `rubric-reworded` is refused with 409
+  `rubric_not_reworded` while that version still equals the report's
+  `rubricVersion`: "The rubric is still at version N, the version this
+  calibration measured. Save your rewording and raise the version first."
+- `label-changed` needs `verdict` and `critique` (400). It revises the item's
+  current label through the same code as `POST /api/labels/:id/revise`, with
+  the same refusals (404 `not_labelled`, 422 `no_change`), then writes the action
+  with the new line's id as `labelId`. `labeler` defaults to the current label's
+  author. When the revision is refused, no action is written. The blind label
+  stays in the file, and the next report keeps its rates on the original labels.
+
 ### Findings
 
 **`GET /api/findings?since=&rubric=&criterion=`** returns `FindingsResponse`, the
@@ -682,10 +744,13 @@ everything before when the conversation had several turns), the `output`, the
 whole preceding conversation in `context` (turns without raw responses, with tool
 calls), and a `reason`.
 
-**One caveat.** `reason` is `random`, `targeted-failure` or `targeted-error`, and a
-`targeted-*` reason hints that the judge failed the run. The API includes it (the
-server needs it to explain the queue, and a tool may want it), but **the page must
-not show it before the item is labelled**. The queue is also shuffled by a hash
+**One caveat.** `reason` is `random`, `focus`, `targeted-failure` or
+`targeted-error`, and a `targeted-*` reason hints that the judge failed the run.
+`focus` says nothing about the verdict (every item of a focus criterion gets it,
+passes and failures alike), but it tells the labeler the build was made to break
+the criterion. The API includes it (the server needs it to explain the queue, and
+a tool may want it), but **the page must not show it before the item is
+labelled**. The queue is also shuffled by a hash
 independent of the reason, so position says nothing. See the open questions.
 
 ### The unit of labelling
@@ -735,17 +800,24 @@ judge decided what.
 
 ### How the queue is chosen
 
-Let `L` be the number of labels, `R` how many of them are random, and `M` the
-number of unlabelled items. The queue is computed as a pure function of the saved
-runs and the label file:
+Let `L` be the number of labels, `R` how many of them were chosen without looking
+at the judge (`sampled_by` `random` or `focus`), `M` the number of unlabelled
+items and `F` how many of those are focus items. The queue is computed as a pure
+function of the saved runs and the label file:
 
+0. **Focus:** an item whose criterion is in its suite's `focus` dimension (from
+   `evals run --dimension focus=<criterion id>`). Every such item is up for
+   review, whatever the judge said, with `reason: 'focus'`. Focus wins over
+   random and targeted for that item.
 1. **Targeted:** an item the judge failed (`targeted-failure`), or that an error
    left undecided (`targeted-error`).
-2. **Random:** a seeded sample drawn from **all** `M` items, passes and failures
-   alike. A random label that could only ever be a judge pass could not estimate
-   the true negative rate, which is the number that matters. The sample size is
-   `r = clamp(ceil(0.3 x (L + M)) - R, 0, M)`: enough that, once everything up for
-   review is labelled, at least 30 percent of all labels are random. Items are
+2. **Random:** a seeded sample drawn from all `M - F` items outside focus, passes
+   and failures alike. A random label that could only ever be a judge pass could
+   not estimate the true negative rate, which is the number that matters. The
+   sample size is `r = clamp(ceil(0.3 x (L + M)) - R - F, 0, M - F)`: enough
+   that, once everything up for review is labelled, at least 30 percent of all
+   labels were chosen without looking at the judge. A focus item counts toward
+   that share and never takes a place in the random sample. Items are
    ranked by `sha256(seed | "sample" | itemId)` and the first `r` are the sample.
    An item that is both sampled and a judge failure is `random`.
 3. **Up for review** is the sampled items plus the remaining targeted items. A
@@ -754,8 +826,8 @@ runs and the label file:
    hash and of the reason.
 5. **A page** is the first `limit` of that order (of one criterion's items, when
    `criterion` is given), with a guarantee in mixed mode: if the page has fewer
-   than `ceil(0.3 x limit)` random items (capped by how many exist), the last
-   targeted items are swapped for the next random ones.
+   than `ceil(0.3 x limit)` random or focus items (capped by how many exist), the
+   last targeted items are swapped for the next random or focus ones.
 
 Consequences, all tested:
 
@@ -769,13 +841,13 @@ Consequences, all tested:
 
 ### `sampled_by`
 
-Every label records `random` or `targeted`. **The server decides**, from the plan
-as it stands when the label is posted. A client cannot claim an item was random
-(the field is not accepted), and cannot label an item that is not up for review
+Every label records `random`, `focus` or `targeted`. **The server decides**, from
+the plan as it stands when the label is posted. A client cannot claim an item was
+random or focus (the field is not accepted), and cannot label an item that is not up for review
 (422 `item_not_in_queue`), so it cannot choose which passes to review.
 
 Calibration then uses the labels as 0002 describes: accuracy metrics from `random`
-labels only by default.
+and `focus` labels only by default (see "Focus runs" in 0002).
 
 ### Jumping to an item
 
@@ -1025,7 +1097,7 @@ runtime dependencies are unchanged.
 | `#/launch` | Choose scenarios and a cap, preview, confirm, then live progress from the event stream and cancel |
 | `#/classify`, `#/classify?item=<itemId>`, `#/classify?criterion=<id>`, `#/classify/labels` | Blind review queue (with a picker, a deep link to one item, and one-criterion mode), and the label list |
 | `#/findings`, `#/findings?since=<date>&rubric=<id>&criterion=<id>` | The findings report: what people failed and why, by criterion, with Markdown download and copy, and an AI draft of suggested fixes behind a confirmation |
-| `#/calibration` | Choose rubric, split and selection, preview, confirm, then the report with the true negative rate first |
+| `#/calibration` | Choose rubric, split and selection, preview, confirm, then the report with the true negative rate first, and its disagreements as To do and Actioned |
 | `#/scenarios`, `#/scenarios?tab=rubrics&rubric=<id>&criterion=<id>` | Scenarios (read-only), rubrics with an Edit button, and validation problems. The deep link opens the Rubrics tab and highlights that criterion and its worked examples |
 
 Choices worth knowing:
@@ -1069,6 +1141,18 @@ Choices worth knowing:
   From Classify the link opens a new tab, so an unsaved label stays put.
 - **Worked examples from labels.** See
   [Worked examples from labels](#worked-examples-from-labels).
+- **Calibration disagreements.** The report splits its disagreements into "To do
+  (n)" and "Actioned (n)" under a progress line ("4 of 6 disagreements
+  actioned."). A To do card keeps the expert and judge critiques and the
+  conversation, and offers "I reworded the rule" (a note, with the rubric
+  version on disk next to the version measured), "The judge is right: change my
+  label" (the judge's verdict pre-selected and a critique), "Judge mistake, the
+  rule is clear" and "Leave as is" (a note each). An Actioned card shows what was
+  done, the note, the date, the rubric version and Undo. An item actioned on an
+  older report that still disagrees in the latest one is back in To do with a
+  line saying when and how it was actioned. A test-split report shows the
+  held-out message and no actions. The read-only demo shows both lists with no
+  buttons.
 - **Findings.** See [Findings](#the-findings-report).
 - **Confirmation.** The page never calls `POST /api/run/start`,
   `POST /api/calibrate/start` or `POST /api/findings/summary` without a preview of
@@ -1167,6 +1251,7 @@ import type { CriterionVerdict, GraderResult, RunResult, RunStatus } from '../co
 import type { Anchor, Rubric, Scenario } from '../core/scenario.js'
 import type { Turn } from '../core/trace.js'
 import type { CalibrationRecord } from '../store/calibration.js'
+import type { CalibrationAction, CalibrationActionKind, CalibrationItemState, CalibrationItemStatus } from '../store/calibration-actions.js'
 import type { CriterionFindings, Finding, FindingsFilters, FindingsReport, FindingsSummaryRecord, SuggestedFix } from '../store/findings.js'
 import type {
   LabelStats, QueueItem, QueueStats, QueueReason, Reveal, QueueTurn, QueueToolCall,
@@ -1174,7 +1259,7 @@ import type {
 import type { SuiteRecord, SuiteStatus, SuiteSummary } from '../store/suites.js'
 
 export type {
-  Anchor, CalibrationReport, CalibrationRecord, CriterionFindings, CriterionVerdict, EnvRef, Finding, FindingsFilters, FindingsReport, FindingsSummaryRecord,
+  Anchor, CalibrationAction, CalibrationActionKind, CalibrationItemState, CalibrationItemStatus, CalibrationReport, CalibrationRecord, CriterionFindings, CriterionVerdict, EnvRef, Finding, FindingsFilters, FindingsReport, FindingsSummaryRecord,
   GraderResult, Label, LabelStats, ModelNeeds, ModelPlan, PreviewData, QueueItem, QueueReason, QueueStats, QueueToolCall, QueueTurn, Reveal, Rubric, RunResult,
   RunStatus, Scenario, Split, SuggestedFix, SuiteRecord, SuiteStatus, SuiteSummary, Turn,
 }
@@ -1213,6 +1298,9 @@ export type ErrorCode =
   | 'provider_error' //          502: the model call failed or returned something unusable
   | 'stale' //                   409: the rubric file changed on disk since the page read it (its hash is not baseHash). Reload
   | 'rubric_invalid' //          422: a rubric edit that cannot be applied: criteria added, removed or renamed, a bad example, a missing version
+  | 'held_out_split' //          409: an action on a disagreement in a test-split calibration
+  | 'not_a_disagreement' //      422: an action on an item that is not a disagreement in that calibration
+  | 'rubric_not_reworded' //     409: "I reworded the rule" while the rubric is still at the version the calibration measured
   | 'corrupt_record' //          422: a saved file could not be read
   | 'store_unwritable' //        500: the .evals directory, or a rubric file being edited, could not be written
   | 'internal' //               500
@@ -1352,6 +1440,11 @@ export interface SuiteListItem {
   command: string
   configFile: string
   scenarioPath: string
+  /**
+   * From `evals run --dimension key=value`. Absent when the suite has none.
+   * `focus` lists the criteria the build was made to break.
+   */
+  dimensions?: Record<string, string>
   summary: SuiteSummary
 }
 
@@ -1714,6 +1807,44 @@ export interface CalibrateStartResponse {
 export interface CalibrationResponse {
   /** The most recent saved calibration, or null when there is none. */
   latest: CalibrationRecord | null
+}
+
+/**
+ * GET /api/calibration/actions: what the expert did about each disagreement,
+ * from .evals/calibration/actions.jsonl. The latest line per item wins.
+ */
+export interface CalibrationActionsResponse {
+  /** Every line of the file, oldest first. */
+  actions: CalibrationAction[]
+  /** The calibration the states are measured against: the latest saved one, or null. */
+  latestCalibrationId: string | null
+  /** For each item with an action, keyed by item id: where it stands against the latest calibration. */
+  items: Record<string, CalibrationItemState>
+}
+
+/**
+ * The body of POST /api/calibration/actions. Every kind but `reopened` needs a
+ * non-blank note, except `label-changed`, whose critique is the note. Refused on
+ * a test-split calibration.
+ */
+export interface CalibrationActionRequest {
+  /** A disagreement in that calibration: `<runId>:<criterion>`. */
+  itemId: string
+  calibrationId: string
+  kind: CalibrationActionKind
+  note?: string
+  /** `label-changed` only: the new verdict. */
+  verdict?: 'pass' | 'fail' | 'not_applicable'
+  /** `label-changed` only: the new critique, required. */
+  critique?: string
+  /** `label-changed` only: who changed the label. Default: the current label's labeler. */
+  labeler?: string
+}
+
+export interface CalibrationActionResponse {
+  action: CalibrationAction
+  /** For `label-changed`: the revision written to the label file. Null for every other kind. */
+  label: Label | null
 }
 
 // ------------------------------------------------------------------ findings

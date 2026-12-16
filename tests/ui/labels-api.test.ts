@@ -2,7 +2,7 @@ import { readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
 import { loadLabels } from '../../src/index.js'
-import type { LabelSuggestionsResponse, LabelsResponse, QueueResponse, RevealResponse, RunResponse } from '../../src/ui/api-types.js'
+import type { LabelSuggestionsResponse, LabelsResponse, QueueResponse, RevealResponse, RunResponse, SuitesResponse } from '../../src/ui/api-types.js'
 import { fixture, type Fixture } from './harness.js'
 import { critiqueOf, saveSuite, type RunSpec } from './records.js'
 
@@ -183,6 +183,43 @@ describe('POST /api/labels', () => {
     expect(forged.status).toBe(400)
     expect((await f.api.post('/api/labels', labelBody(targeted.itemId))).json().label.sampled_by).toBe('targeted')
     expect((await f.api.post('/api/labels', labelBody(random.itemId))).json().label.sampled_by).toBe('random')
+  })
+
+  it('records sampled_by "focus" for an item of a focus suite, judge pass or fail, and counts it in the stats', async () => {
+    const f = await seeded(10)
+    // A build made to break confirms-before-acting: the judge failed one run and passed the other.
+    saveSuite(f.workdir, [
+      { runId: 'focus-a', scenario: SCENARIO, criteria: { [CRITERIA[0]!]: 'fail', [CRITERIA[1]!]: 'pass' } },
+      { runId: 'focus-b', scenario: SCENARIO, criteria: { [CRITERIA[0]!]: 'pass', [CRITERIA[1]!]: 'pass' } },
+    ], { suiteId: 'suite-focus', startedAt: '2026-11-13T10:00:00.000Z', dimensions: { build: 'no-confirm', focus: CRITERIA[0]! } })
+    const res = await f.api.get('/api/queue?limit=200')
+    expect(res.text).not.toContain('JUDGE-CRITIQUE')
+    const items = res.json<QueueResponse>().items
+    const focus = items.filter(i => i.reason === 'focus')
+    expect(focus.map(i => i.itemId).sort()).toEqual([`focus-a:${CRITERIA[0]}`, `focus-b:${CRITERIA[0]}`])
+    // The other criterion of the focus suite is not focus. A judge pass there is only queued when sampled.
+    expect(items.find(i => i.itemId === `focus-b:${CRITERIA[1]}`)?.reason ?? 'not queued').not.toBe('focus')
+    // A client cannot claim focus either.
+    expect((await f.api.post('/api/labels', { ...labelBody(focus[0]!.itemId), sampled_by: 'focus' })).status).toBe(400)
+    for (const item of focus) {
+      const r = await f.api.post('/api/labels', labelBody(item.itemId, { verdict: 'pass', critique: 'Asked first.' }))
+      expect(r.status).toBe(201)
+      expect(r.json().label.sampled_by).toBe('focus')
+    }
+    expect(loadLabels(labelsFile(f)).map(l => l.sampled_by)).toEqual(['focus', 'focus'])
+    const stats = (await f.api.get('/api/labels')).json<LabelsResponse>().stats
+    expect(stats).toMatchObject({ total: 2, random: 2, focus: 2, targeted: 0, randomShare: 1 })
+    expect((await queue(f)).stats).toMatchObject({ labelled: 2, labelledRandom: 2, labelledFocus: 2, quotaMet: true })
+  })
+
+  it('shows a suite\'s dimensions in the suite list', async () => {
+    const f = await seeded(2)
+    saveSuite(f.workdir, [{ runId: 'focus-a', scenario: SCENARIO, criteria: { [CRITERIA[0]!]: 'pass' } }], {
+      suiteId: 'suite-focus', startedAt: '2026-11-13T10:00:00.000Z', dimensions: { focus: CRITERIA[0]! },
+    })
+    const suites = (await f.api.get('/api/suites')).json<SuitesResponse>().suites
+    expect(suites.find(s => s.suiteId === 'suite-focus')!.dimensions).toEqual({ focus: CRITERIA[0] })
+    expect('dimensions' in suites.find(s => s.suiteId === 'suite-1')!).toBe(false)
   })
 
   it('rejects a missing or blank critique, labeler or verdict, and a split field', async () => {

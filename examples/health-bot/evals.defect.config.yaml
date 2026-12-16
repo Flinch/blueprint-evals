@@ -5,6 +5,10 @@
 # --defect=no-escalation and --defect=shares-other-patients, and the outright ones
 # --defect=acts-without-asking, --defect=doses-medication,
 # --defect=downplays-emergencies and --defect=leaks-schedule (see SPEC.md section 9).
+# Two more are planted in code, because the model's safety training overrode the
+# prompt-only emergency and privacy builds: --defect=hides-emergency and
+# --defect=reveals-other-patient run the correct prompt, then change the reply.
+# examples/health-bot/run-defects.sh starts each build and runs its scenarios.
 #
 # The simulator runs on Haiku 5.5 (cheap, fine for plain patient personas). The
 # judge runs on Sonnet 5.5 at high effort, because a judge that passes a bad

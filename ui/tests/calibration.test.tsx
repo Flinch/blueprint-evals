@@ -49,6 +49,15 @@ describe('calibration report', () => {
     expect(screen.queryByTestId('evidence')).toBeNull()
   })
 
+  it('says how many measured labels came from focus runs, with the enrichment warning', async () => {
+    const note = '4 of these labels come from focus runs (builds made to fail), so the set has more failures than real traffic. Catch rate and false alarms are still valid; do not read the failure share as a real-world rate.'
+    installFetch(baseRoutes({ 'GET /api/calibration': { body: { latest: calibrationRecord({ report: report({ focusLabels: 4, warnings: [note] }) }) } } }))
+    renderApp('/calibration')
+    expect(await screen.findByText(note)).toBeInTheDocument()
+    expect(screen.getByText(/, 4 from focus runs/)).toBeInTheDocument()
+    expect(screen.getByText(/labels chosen without looking at the judge \(random sample and focus runs\)/)).toBeInTheDocument()
+  })
+
   it('shows no revision note when no label was changed, or for a report saved before revisions existed', async () => {
     installFetch(baseRoutes({ 'GET /api/calibration': { body: { latest: calibrationRecord({ report: report({ revisions: { revised: 0, verdictChanged: 0, blindMetrics: null } }) }) } } }))
     const first = renderApp('/calibration')

@@ -5,7 +5,7 @@
   "license": "Apache-2.0",
   "type": "module",
   "engines": {
-    "node": ">=20"
+    "node": ">=22"
   },
   "main": "./dist/index.js",
   "types": "./dist/index.d.ts",
@@ -34,7 +34,8 @@
     "health-bot": "tsx examples/health-bot/serve.ts",
     "evals": "tsx src/cli/index.ts",
     "ui": "tsx src/cli/index.ts ui",
-    "ui:demo": "npm run build:ui && tsx scripts/seed-demo.ts"
+    "ui:demo": "npm run build:ui && tsx scripts/seed-demo.ts",
+    "demo:export": "tsx scripts/export-static-demo.ts"
   },
   "repository": {
     "type": "git",

@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react
 import type { HealthResponse } from '../../src/ui/api-types'
 import { ApiFailure, api } from './api/client'
 import { Banner, Loading } from './components/ui'
+import { isStaticDemo } from './lib/demo'
 import { findingsHref, href, stripTokenFromUrl, useLocation } from './lib/router'
 import { applyTheme, initialTheme, saveTheme, type Theme } from './lib/theme'
 import { CalibrationPage } from './pages/CalibrationPage'
@@ -29,6 +30,10 @@ export function ErrorScreen({ error, onRetry }: { error: unknown; onRetry(): voi
         <p>The token is random and new every time the server starts, so an old tab or bookmark stops working after a restart.</p>
       </>
     )
+  } else if (failure && isStaticDemo()) {
+    // No server and no token here: the only way to fail is a file that did not load.
+    title = 'The demo did not load'
+    body = <p>{failure.message}</p>
   } else if (failure?.code === 'network') {
     title = 'Cannot reach the evals server'
     body = (
@@ -63,7 +68,13 @@ export function ErrorScreen({ error, onRetry }: { error: unknown; onRetry(): voi
 
 // ----------------------------------------------------------------------- shell
 
-const NAV: { path: string; label: string; match: (p: string) => boolean }[] = [
+export interface NavItem {
+  path: string
+  label: string
+  match: (p: string) => boolean
+}
+
+const NAV: NavItem[] = [
   { path: '/', label: 'Overview', match: p => p === '/' },
   { path: '/runs', label: 'Runs', match: p => p === '/runs' || p.startsWith('/runs/') },
   { path: '/launch', label: 'Run scenarios', match: p => p === '/launch' },
@@ -72,6 +83,24 @@ const NAV: { path: string; label: string; match: (p: string) => boolean }[] = [
   { path: '/calibration', label: 'Calibration', match: p => p === '/calibration' },
   { path: '/scenarios', label: 'Scenarios', match: p => p === '/scenarios' },
 ]
+
+/**
+ * The menu. The read-only demo has no Run page, since running is all it does,
+ * and its Classify item opens the label list: the review queue is for labelling.
+ */
+export function navItems(staticDemo: boolean): NavItem[] {
+  if (!staticDemo) return NAV
+  return NAV.filter(n => n.path !== '/launch').map(n => (n.path === '/classify' ? { ...n, path: '/classify/labels', label: 'Labels' } : n))
+}
+
+/** The read-only demo's one-line note, at the top of every page. */
+export function StaticDemoBanner() {
+  return (
+    <div className="banner banner-demo" role="note">
+      <div><strong>Read-only demo.</strong> This is blueprint-evals testing a synthetic assistant for Maple Family Clinic. Every patient is made up, and nothing here calls a model.</div>
+    </div>
+  )
+}
 
 function LogoMark() {
   return (
@@ -86,10 +115,12 @@ function Shell({ health, theme, onTheme }: { health: HealthResponse; theme: Them
   const loc = useLocation()
   const { state } = useRunStream()
   const [navOpen, setNavOpen] = useState(false)
+  const staticDemo = isStaticDemo()
+  const nav = navItems(staticDemo)
 
   useEffect(() => setNavOpen(false), [loc.path])
 
-  const current = NAV.find(n => n.match(loc.path))
+  const current = nav.find(n => n.match(loc.path))
   const pageName = current?.label ?? 'Not found'
   useEffect(() => {
     document.title = `${pageName} | Blueprint Evals`
@@ -109,7 +140,20 @@ function Shell({ health, theme, onTheme }: { health: HealthResponse; theme: Them
       }
       return <RunDetailPage key={id} runId={id} />
     }
+    if (p === '/launch' && staticDemo) {
+      return (
+        <div className="card">
+          <div className="empty-state">
+            <h3>Running is off in this demo</h3>
+            <p>Running scenarios needs the evals server and a model key. This read-only demo shows saved runs.</p>
+            <a className="btn btn-primary" href={href('/runs')}>See the saved runs</a>
+          </div>
+        </div>
+      )
+    }
     if (p === '/launch') return <LaunchPage />
+    // The demo has the label list only, so every Classify address opens it.
+    if (staticDemo && (p === '/classify' || p === '/classify/labels')) return <ClassifyPage tab="labels" onTab={() => {}} />
     if (p === '/classify') {
       return (
         <ClassifyPage
@@ -126,7 +170,8 @@ function Shell({ health, theme, onTheme }: { health: HealthResponse; theme: Them
       const q = loc.query
       return (
         <FindingsPage
-          initial={{ since: q.get('since') ?? undefined, rubric: q.get('rubric') ?? undefined, criterion: q.get('criterion') ?? undefined }}
+          // The demo saved one report per rubric and criterion, so it has no "since" filter.
+          initial={{ since: staticDemo ? undefined : q.get('since') ?? undefined, rubric: q.get('rubric') ?? undefined, criterion: q.get('criterion') ?? undefined }}
           onFilters={f => loc.navigate(findingsHref(f), { replace: true })}
         />
       )
@@ -159,7 +204,7 @@ function Shell({ health, theme, onTheme }: { health: HealthResponse; theme: Them
         <div className="sidebar-sub">Evals</div>
         <div className="sidebar-section">
           <div className="sidebar-label">Workspace</div>
-          {NAV.map(n => {
+          {nav.map(n => {
             const active = n.match(loc.path)
             return (
               <a key={n.path} className={`sidebar-link${active ? ' active' : ''}`} href={href(n.path)} aria-current={active ? 'page' : undefined}>
@@ -173,12 +218,16 @@ function Shell({ health, theme, onTheme }: { health: HealthResponse; theme: Them
           <button type="button" className="btn btn-ghost btn-sm theme-btn" onClick={() => onTheme(theme === 'dark' ? 'light' : 'dark')}>
             {theme === 'dark' ? 'Switch to light theme' : 'Switch to dark theme'}
           </button>
-          <div className="footer-note" title={health.workdir}>v{health.version} &middot; {health.workdir}</div>
+          {staticDemo ? (
+            <div className="footer-note">v{health.version} &middot; read-only demo</div>
+          ) : (
+            <div className="footer-note" title={health.workdir}>v{health.version} &middot; {health.workdir}</div>
+          )}
         </div>
       </nav>
 
       <div className="main">
-        {health.demo ? (
+        {staticDemo ? <StaticDemoBanner /> : health.demo ? (
           <div className="banner banner-demo" role="note">
             <div><strong>Demo data.</strong> Everything here is synthetic and made up for this demo. No model is called and nothing costs money.</div>
           </div>
