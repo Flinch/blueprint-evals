@@ -254,6 +254,8 @@ describe('the demo screens', () => {
     expect(screen.getByText('Read-only demo.')).toBeInTheDocument()
     expect(screen.getByText(/testing a synthetic assistant for Maple Family Clinic/)).toBeInTheDocument()
     expect(screen.getByText(/nothing here calls a model/)).toBeInTheDocument()
+    // The dashboard lives under explore/, one folder below the summary page.
+    expect(screen.getByRole('link', { name: 'Back to the summary' })).toHaveAttribute('href', '../')
     expect(within(nav).queryByRole('link', { name: 'Run scenarios' })).toBeNull()
     expect(within(nav).getByRole('link', { name: 'Labels' })).toHaveAttribute('href', '#/classify/labels')
     expect(within(nav).getByText(/read-only demo/)).toBeInTheDocument()

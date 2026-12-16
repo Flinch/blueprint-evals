@@ -132,4 +132,10 @@ export interface DemoTour {
   builds?: Record<string, DemoBuild>
   /** Plain names of rubric criteria, by criterion id. */
   rules?: Record<string, string>
+  /** A short name for the assistant under test, such as "Clinic chatbot", for the summary page's diagram. */
+  assistantName?: string
+  /** The model behind the assistant under test, as people say it, such as "Claude Haiku 5.5". */
+  assistantModel?: string
+  /** One or two sentences under the summary page's headline: what was tested, and that the people in it are made up. */
+  summaryIntro?: string
 }
